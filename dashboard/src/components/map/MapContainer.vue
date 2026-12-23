@@ -16,6 +16,7 @@ import 'leaflet/dist/leaflet.css'
 const props = defineProps({
   // 当前震级（影响阻断路网 + 烈度网格 + 震中）
   magnitude: { type: Number, default: 5.5 },
+  selectedDistrict: { type: String, default: '' },
   // 图层可见性
   layers: {
     type: Object,
@@ -47,6 +48,12 @@ const tileOffline = ref(false) // 底图瓦片不可用（离线演示）时提�
 const layerRefs = {} // 各 Leaflet 图层引用
 const layerData = {} // 各图层原始 GeoJSON 数据缓存
 let loaded = false
+let disposed = false
+let resizeObserver = null
+
+function safeText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+}
 
 // ==================== 颜色配置 ====================
 const STYLE = {
@@ -92,7 +99,7 @@ onMounted(() => {
     center: props.center,
     zoom: props.zoom,
     zoomControl: false,
-    attributionControl: false,
+    attributionControl: true,
     preferCanvas: true, // Canvas 渲染器，高效渲染大量矢量要素
     minZoom: 8,
     maxZoom: 16,
@@ -101,31 +108,38 @@ onMounted(() => {
   // 高德瓦片底图 + 深色 filter
   baseLayer = L.tileLayer(
     'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
-    { subdomains: '1234', maxZoom: 18, className: 'amap-dark-tiles' }
+    { subdomains: '1234', maxZoom: 18, className: 'amap-dark-tiles', attribution: '高德地图 · OSM 路网 / 项目情景图层' }
   )
   baseLayer.addTo(map)
 
   // 瓦片加载失败 fallback：隐藏底图，保留深色背景，并提示离线模式
-  baseLayer.on('tileerror', () => {
-    if (baseLayer._errorCount === undefined) baseLayer._errorCount = 0
-    baseLayer._errorCount++
-    if (baseLayer._errorCount > 5) {
-      map.removeLayer(baseLayer)
-      baseLayer = null
+  const tiles = baseLayer
+  let tileErrors = 0
+  tiles.on('tileerror', () => {
+    tileErrors++
+    if (tileErrors > 5 && map && map.hasLayer(tiles)) {
+      tiles.off('tileerror tileload')
+      map.removeLayer(tiles)
       tileOffline.value = true
     }
   })
   // 瓦片恢复可用时清除离线提示
-  baseLayer.on('tileload', () => {
+  tiles.on('tileload', () => {
     if (tileOffline.value) tileOffline.value = false
   })
 
   L.control.zoom({ position: 'bottomright' }).addTo(map)
+  resizeObserver = new ResizeObserver(() => map?.invalidateSize())
+  resizeObserver.observe(mapEl.value)
 
   loadAllLayers()
 })
 
 onUnmounted(() => {
+  disposed = true
+  magnitudeReqId++
+  resizeObserver?.disconnect()
+  baseLayer?.off()
   if (map) { map.remove(); map = null }
 })
 
@@ -149,17 +163,21 @@ async function loadAllLayers() {
     await Promise.allSettled(
       batch.map(([key, fn_name, creator]) =>
         fetchGeo(`${geoBase}/${fn_name}`)
-          .then(d => { layerData[key] = d; creator() })
+          .then(d => { if (!disposed) { layerData[key] = d; creator() } })
           .catch(e => console.error(`图层 ${key} 加载失败:`, e))
       )
     )
   }
 
+  if (disposed) return
+
   // 阻断路网 + 烈度 + 震中 依赖震级
   await loadMagnitudeLayers()
+  if (disposed) return
 
   loaded = true
   updateVisibility()
+  focusDistrict()
   emit('ready', map)
 }
 
@@ -185,10 +203,22 @@ function createDistricts() {
       const name = feat.properties.name || ''
       lyr.bindTooltip(name, { permanent: false, direction: 'center', className: 'map-district-label' })
       lyr.on('mouseover', e => e.target.setStyle(STYLE.districtHover))
-      lyr.on('mouseout', e => e.target.setStyle(STYLE.district))
+      lyr.on('mouseout', e => e.target.setStyle(name === props.selectedDistrict ? STYLE.districtHover : STYLE.district))
       lyr.on('click', () => emit('district-click', feat.properties))
     },
   })
+}
+
+function focusDistrict() {
+  if (!map || !layerRefs.districts) return
+  let selected = null
+  layerRefs.districts.eachLayer(lyr => {
+    const active = lyr.feature?.properties?.name === props.selectedDistrict
+    lyr.setStyle(active ? { ...STYLE.districtHover, fillOpacity: 0.24, weight: 2 } : STYLE.district)
+    if (active) selected = lyr
+  })
+  if (selected) map.fitBounds(selected.getBounds(), { padding: [24, 24], maxZoom: 12, animate: false })
+  else map.setView(props.center, props.zoom, { animate: false })
 }
 
 // --- 路网底图 ---
@@ -271,7 +301,7 @@ function createShelters() {
   if (!layerData.shelters) return
   layerRefs.shelters = L.geoJSON(layerData.shelters, {
     pointToLayer: (feat, latlng) => L.circleMarker(latlng, { ...STYLE.shelter }),
-    onEachFeature: (feat, lyr) => lyr.bindTooltip(`<b>${feat.properties.name}</b><br/>容量: ${feat.properties.capacity || '?'}`, { sticky: true }),
+    onEachFeature: (feat, lyr) => lyr.bindTooltip(`<b>${safeText(feat.properties.name)}</b><br/>候选场所 · 容量为脚本估算，启用状态待核实`, { sticky: true }),
   })
 }
 
@@ -365,13 +395,15 @@ function updateVisibility() {
 // ==================== Watchers ====================
 // 震级变化 → 重新加载震级相关图层
 watch(() => props.magnitude, () => {
-  if (loaded) loadMagnitudeLayers()
+  if (map) loadMagnitudeLayers()
 })
 
 // 图层可见性变化 → 更新显示
 watch(() => props.layers, () => {
   if (loaded) updateVisibility()
 }, { deep: true })
+
+watch(() => props.selectedDistrict, focusDistrict)
 
 // ==================== expose ====================
 defineExpose({

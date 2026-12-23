@@ -4,6 +4,7 @@ import echarts from '../../engine/echartsSetup.js'
 import { Zap, GitBranch, Share2, Route, X, Loader2, Play, Pause, Clock } from 'lucide-vue-next'
 import { useDashboardData } from '../../composables/useDashboardData.js'
 import { useMagnitude } from '../../composables/useMagnitude.js'
+import modelSnapshot from '../../engine/modelSnapshot.json'
 
 // ==================== DATA SOURCE ====================
 const { data, loading, error, allCascade, loadAllCascadeSummary } = useDashboardData()
@@ -26,13 +27,14 @@ const SYSTEM_LABELS = ['医', '交', '救', '避']
 // 从 JSON 加载的 cascade 数据
 const cascade = computed(() => data.cascade || null)
 
-// 依赖矩阵
-const depMatrix = computed(() => cascade.value?.dependency_matrix || [
-  [1.00, 0.45, 0.20, 0.38],
-  [0.45, 1.00, 0.55, 0.20],
-  [0.20, 0.55, 1.00, 0.52],
-  [0.38, 0.20, 0.52, 1.00],
-])
+// 主任务 step15 实际使用的有向依赖；不把旧版对称示意矩阵当作公式。
+const mainDependency = {
+  medical: { transport: modelSnapshot.dependencyMatrix.medical.transport },
+  transport: {},
+  rescue: { transport: modelSnapshot.dependencyMatrix.rescue.transport, medical: modelSnapshot.dependencyMatrix.rescue.medical },
+  shelter: { medical: modelSnapshot.dependencyMatrix.shelter.medical, rescue: modelSnapshot.dependencyMatrix.shelter.rescue, transport: modelSnapshot.dependencyMatrix.shelter.transport },
+}
+const depMatrix = computed(() => NODE_KEYS.map(source => NODE_KEYS.map(target => mainDependency[target]?.[source] ?? 0)))
 
 // 4 个系统节点（从 JSON cascade.systems 动态计算）
 const nodes = computed(() => {
@@ -50,7 +52,7 @@ const nodes = computed(() => {
       x: pos.x,
       y: pos.y,
       color: sys.color,
-      status: sys.status,
+      status: sys.collapsed ? '低于阈值' : '未低于阈值',
       value: Math.round(sys.cascade_ratio * 1000) / 10,
       collapsed: sys.collapsed,
       cascadeRatio: sys.cascade_ratio,
@@ -61,15 +63,7 @@ const nodes = computed(() => {
   return result
 })
 
-// 依赖边（对称矩阵的 6 条唯一边）
-const depPairs = [
-  ['medical', 'transport'],
-  ['medical', 'rescue'],
-  ['medical', 'shelter'],
-  ['transport', 'rescue'],
-  ['transport', 'shelter'],
-  ['rescue', 'shelter'],
-]
+const depPairs = Object.entries(mainDependency).flatMap(([target, dependencies]) => Object.keys(dependencies).map(source => [source, target]))
 
 // 计算两点间边缘端点
 function edgeGeometry(sKey, tKey) {
@@ -200,27 +194,22 @@ const chainNodes = computed(() => {
     return {
       key: t.system,
       name: sys?.name || t.system,
-      state: sys?.status || t.event,
+      state: sys?.collapsed ? '低于阈值' : '未低于阈值',
       value: Math.round(ratio * 1000) / 10,
       color: sys?.color || '#5A6B82',
     }
   })
 })
 
-// 相邻节点间传播概率：按 timeline 序列顺序取 prop_strengths 中 source→target 匹配的权重
-// 修正原 chainProbs 错配（prop_strengths 的顺序/语义与 timeline 序列不同导致概率标错边）
+// 示例链相邻节点的真实设定权重；不能用功能率损失冒充权重或发生概率。
 const chainEdgeProbs = computed(() => {
-  const strengths = cascade.value?.prop_strengths || []
   const nodes = chainNodes.value
   const edges = []
   for (let i = 0; i < nodes.length - 1; i++) {
     const prev = nodes[i].key
     const next = nodes[i + 1].key
-    // 在 prop_strengths 中找 prev→next 或 next→prev 的边
-    const match = strengths.find(s => (s.source === prev && s.target === next) || (s.source === next && s.target === prev))
-    // 找不到明确依赖边时，用该节点 cascade_drop 体现传播损耗
-    const drop = cascade.value?.systems?.[next]?.cascade_drop
-    edges.push(match ? Math.round((match.weight || match.pct / 100 || 0) * 100) : (drop != null ? Math.round(drop * 100) : 0))
+    const weight = mainDependency[next]?.[prev]
+    edges.push(weight != null ? Math.round(weight * 100) : null)
   }
   return edges
 })
@@ -232,12 +221,14 @@ const vulnNodes = computed(() => {
 
 // ==================== 影响范围 ====================
 const impactData = computed(() => {
-  return cascade.value?.impact_data || []
+  return (cascade.value?.impact_data || [])
+    .filter(item => !['级联概率', '传播时间'].includes(item.key))
+    .map(item => ({ ...item, key: ({ '受影响人口': '受影响人口（模型）', '崩溃系统': '低于阈值系统', '级联深度': '模型示意层数' })[item.key] || item.key }))
 })
 
 // ==================== 传播强度条 ====================
 const propStrengths = computed(() => {
-  return cascade.value?.prop_strengths || []
+  return depPairs.map(([source, target]) => ({ label: `${nodes.value[source]?.name || source}→${nodes.value[target]?.name || target}`, pct: Math.round(getDepWeight(source, target) * 100) }))
 })
 
 // ==================== 矩阵着色 ====================
@@ -269,8 +260,8 @@ const statusBanner = computed(() => {
       .map(k => c.systems?.[k]?.name || k)
       .join('→')
     return {
-      title: `${magStr} 级联传播中`,
-      desc: collapsedSys + '崩溃',
+      title: `${magStr} 连锁影响结果`,
+      desc: collapsedSys + '低于模型阈值；这是情景结果，不是实时灾情。',
       color: 'var(--state-error)',
       bg: 'rgba(255, 68, 68,0.15)',
       borderColor: 'rgba(255, 68, 68,0.3)'
@@ -278,7 +269,7 @@ const statusBanner = computed(() => {
   }
   return {
     title: `${magStr} 系统承压`,
-    desc: '尚未触发级联崩溃',
+    desc: '考虑依赖后未触及设定阈值，仍存在模型不确定性。',
     color: 'var(--state-warning)',
     bg: 'rgba(255, 184, 0,0.15)',
     borderColor: 'rgba(255, 184, 0,0.3)'
@@ -441,7 +432,7 @@ const currentStepSystems = computed(() => {
       name: sys.name,
       ratio: sys.ratio,
       collapsed: sys.collapsed,
-      status: sys.status,
+      status: sys.collapsed ? '低于阈值' : '未低于阈值',
       color: sys.color,
       threshold: sys.threshold,
       drop: sys.drop,
@@ -654,7 +645,7 @@ onBeforeUnmount(() => {
 
       <!-- 4x4 依赖矩阵 -->
       <!-- 传播强度条 -->
-      <div class="section-label">传播强度</div>
+      <div class="section-label">设定依赖强度（非发生概率）</div>
       <div v-for="s in propStrengths" :key="s.label" style="margin-bottom:4px;">
         <div class="data-row">
           <span class="data-row-key">{{ s.label }}</span>
@@ -666,7 +657,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 级联时间线 -->
-      <div class="section-label">级联时间线</div>
+      <div class="section-label">模型影响顺序（非观测时间）</div>
       <div v-for="t in (cascade?.cascade_timeline || [])" :key="t.step" class="timeline-item">
         <div class="timeline-dot" :style="{ background: nodes[t.system]?.color || '#5A6B82' }"></div>
         <div class="timeline-content">
@@ -759,12 +750,12 @@ onBeforeUnmount(() => {
 
         <!-- 图例 -->
         <div class="map-legend">
-          <div><span class="legend-dot" style="background:#FF4444;"></span>已崩溃</div>
+          <div><span class="legend-dot" style="background:#FF4444;"></span>低于设定阈值</div>
           <div><span class="legend-dot" style="background:#FF3366;"></span>级联风险</div>
           <div><span class="legend-dot" style="background:#3a4a66;"></span>依赖关系</div>
           <div><span class="legend-dot" style="background:#00D9FF;"></span>选中路径</div>
         </div>
-        <div class="map-hint">点击节点查看依赖详情 · 红色箭头为实际传播路径</div>
+        <div class="map-hint">点击节点查看依赖详情 · 红色箭头为模型示意依赖路径</div>
 
         <!-- 选中节点依赖详情浮层 -->
         <div v-if="selectedNodeDetails" class="node-detail"
@@ -804,8 +795,8 @@ onBeforeUnmount(() => {
         <!-- 4x4 依赖强度矩阵（SVG 热力图） -->
         <div class="chart-panel">
           <div class="chart-panel-title">
-            <span>4x4 依赖强度矩阵</span>
-            <span style="color:var(--av-muted-foreground);font-size:9px;">行→列</span>
+            <span>主任务有向依赖权重</span>
+            <span style="color:var(--av-muted-foreground);font-size:9px;">行影响列 · 非发生概率</span>
           </div>
           <div class="chart-body" style="display:flex;align-items:center;justify-content:center;">
             <svg viewBox="0 0 184 168" style="width:100%;height:100%;max-height:140px;">
@@ -855,8 +846,8 @@ onBeforeUnmount(() => {
                 {{ node.value }}%
               </div>
             </div>
-            <div v-if="i < chainNodes.length - 1 && i < chainEdgeProbs.length" class="chain-arrow">
-              &#8594;<span>{{ chainEdgeProbs[i] }}%</span>
+            <div v-if="i < chainNodes.length - 1 && chainEdgeProbs[i] != null" class="chain-arrow">
+              &#8594;<span>权重 {{ (chainEdgeProbs[i] / 100).toFixed(2) }}</span>
             </div>
             <div v-else-if="i < chainNodes.length - 1" class="chain-arrow">
               &#8594;
@@ -892,12 +883,14 @@ onBeforeUnmount(() => {
   </div>
 
   <!-- ========== 时间步进推演面板（全宽） ========== -->
-  <div v-if="timeSteps.length" class="evo-panel">
+  <details v-if="timeSteps.length" class="evo-panel" @toggle="nextTick(() => evoChartInstance?.resize())">
+    <summary style="cursor:pointer;font-size:12px;color:var(--av-primary);padding:7px;">高级实验：假设时间演化（方法与主任务不同）</summary>
+    <p style="font-size:11px;color:var(--av-muted-foreground);padding:7px;">此面板为独立迭代时间实验，不代表真实灾情，也不能把其时点结果与上方单次依赖结果直接拼接。</p>
     <!-- 标题栏 + 播放控制 -->
     <div class="evo-header">
       <div class="evo-title">
-        <Clock :size="13" /> 时间步进推演 · 系统功能率随时间衰减
-        <span v-if="!isPlaying && currentStepIdx === 0" class="evo-guide">点击 ▶ 播放 T+0→T+72h 演化</span>
+        <Clock :size="13" /> 假设时间演化 · 预计算结果
+        <span v-if="!isPlaying && currentStepIdx === 0" class="evo-guide">播放 T+0→T+72h 设定情景；未以真实灾情校准</span>
       </div>
       <div class="evo-controls">
         <span class="evo-step-info">
@@ -922,7 +915,7 @@ onBeforeUnmount(() => {
           <div class="evo-node-dot"></div>
           <div class="evo-node-label">{{ step.label }}</div>
           <div class="evo-node-desc">{{ step.desc }}</div>
-          <div class="evo-node-meta">崩 {{ step.collapsed_count }}/{{ NODE_KEYS.length }}</div>
+          <div class="evo-node-meta">阈值不足 {{ step.collapsed_count }}/{{ NODE_KEYS.length }}</div>
         </div>
       </div>
     </div>
@@ -954,7 +947,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
-  </div>
+  </details>
   </template>
   </div>
 </template>

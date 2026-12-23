@@ -1,97 +1,18 @@
 <script setup>
 import { ArrowRight } from 'lucide-vue-next'
-
-defineProps({
-  modes: { type: Array, required: true },
-  currentMode: { type: Number, required: true },
-})
-
+defineProps({modes:Array,currentMode:Number})
 const emit = defineEmits(['switch'])
 </script>
-
 <template>
-  <div class="pipeline">
-    <div class="pipeline-label">分析流水线</div>
-    <div class="pipeline-steps">
-      <template v-for="(m, i) in modes" :key="m.id">
-        <div
-          class="pipeline-step"
-          :class="{ active: currentMode === m.id }"
-          @click="emit('switch', m.id)"
-          :title="`${m.name} · ${m.sub}`"
-        >
-          <span class="pipeline-idx">{{ m.id }}</span>
-          <span class="pipeline-name">{{ m.name }}</span>
-        </div>
-        <ArrowRight v-if="i < modes.length - 1" :size="10" class="pipeline-arrow" />
-      </template>
-    </div>
-  </div>
+  <nav class="pipeline" aria-label="四步推演流程">
+    <span class="pipeline-label">一次推演</span>
+    <template v-for="(m,i) in modes.filter(x=>x.group === '核心')" :key="m.id">
+      <ArrowRight v-if="i" :size="12" class="pipeline-arrow" />
+      <button class="pipeline-step" :class="{active:currentMode === m.id}" @click="emit('switch',m.id)"><span class="pipeline-idx">0{{m.id}}</span>{{m.name}}</button>
+    </template>
+    <span v-if="currentMode > 4" class="advanced-context">正在查看高级分析 · <button @click="emit('switch',4)">返回任务</button></span>
+  </nav>
 </template>
-
 <style scoped>
-.pipeline {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 3px 16px;
-  background: rgba(11, 16, 24, 0.6);
-  border-bottom: 1px solid var(--av-border);
-  overflow-x: auto;
-  white-space: nowrap;
-  position: relative;
-}
-.pipeline::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--primary), transparent);
-  opacity: 0.2;
-}
-.pipeline-label {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  color: var(--av-muted-foreground);
-  flex-shrink: 0;
-  font-family: var(--av-font-mono);
-}
-.pipeline-steps {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: 1;
-}
-.pipeline-step {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  clip-path: var(--clip-btn);
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition: all 0.2s cubic-bezier(0.2, 0.7, 0.3, 1);
-}
-.pipeline-step:hover { background: rgba(0, 217, 255, 0.08); border-color: var(--primary-dim); }
-.pipeline-step.active {
-  background: var(--primary-dim);
-  border-color: var(--primary-border);
-  box-shadow: 0 0 6px rgba(0, 217, 255, 0.15);
-}
-.pipeline-idx {
-  font-size: 8px;
-  font-family: var(--av-font-mono);
-  color: var(--av-muted-foreground);
-}
-.pipeline-step.active .pipeline-idx { color: var(--av-primary); }
-.pipeline-name {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--av-muted-foreground);
-}
-.pipeline-step.active .pipeline-name { color: var(--av-primary); }
-.pipeline-arrow { color: var(--av-border); flex-shrink: 0; }
+.pipeline{display:flex;align-items:center;gap:12px;padding:9px 18px;border-bottom:1px solid var(--av-border);background:rgba(11,16,24,.65);overflow-x:auto;white-space:nowrap;flex-shrink:0}.pipeline-label{font-size:10px;color:var(--av-muted-foreground);margin-right:10px}.pipeline-step{display:flex;align-items:center;gap:8px;padding:6px 13px;background:transparent;border:1px solid transparent;color:var(--av-muted-foreground);font-size:12px;cursor:pointer}.pipeline-step.active{background:var(--primary-dim);color:var(--av-primary);border-color:var(--primary-border)}.pipeline-idx{font-family:var(--av-font-mono);font-size:10px;opacity:.6}.pipeline-arrow{color:var(--av-muted-foreground);flex-shrink:0}.advanced-context{margin-left:auto;font-size:10px;color:var(--av-muted-foreground)}.advanced-context button{color:var(--av-primary);border:0;background:none;cursor:pointer}@media(max-width:700px){.pipeline{gap:4px;padding:7px 8px}.pipeline-label{display:none}.pipeline-step{padding:5px 7px;font-size:11px}.advanced-context{display:none}}
 </style>

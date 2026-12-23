@@ -11,7 +11,7 @@ from pathlib import Path
 # ── 配置 ────────────────────────────────────────────────
 # ⚠️ 高德Key必须是"Web服务"类型，不是JS API类型
 #    去 https://console.amap.com/dev/key/app 创建Web服务Key
-AMAP_KEY = "6b7b1ccf00f53270619fa4f84b8fc0e7"
+AMAP_KEY = os.environ.get("AMAP_KEY", "").strip()
 CITY = "合肥"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "数据文件"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -23,6 +23,8 @@ TYPE_LABEL = {"090100": "综合医院", "090200": "专科医院", "090300": "诊
 # ── 1. 爬取 ─────────────────────────────────────────────
 def fetch_poi(keyword: str, poi_type: str, page: int) -> dict:
     """调用高德 /place/text 接口"""
+    if not AMAP_KEY:
+        raise RuntimeError("Set the AMAP_KEY environment variable before running this script.")
     url = "https://restapi.amap.com/v3/place/text"
     params = {
         "key": AMAP_KEY,
@@ -33,9 +35,15 @@ def fetch_poi(keyword: str, poi_type: str, page: int) -> dict:
         "page": page,
         "extensions": "all",
     }
-    resp = requests.get(url, params=params, timeout=15)
-    return resp.json()
+    try:
+        resp = requests.get(url, params=params, timeout=15)
+        return resp.json()
+    except requests.RequestException:
+        raise RuntimeError("AMap request failed.") from None
 
+
+if not AMAP_KEY:
+    raise SystemExit("Set the AMAP_KEY environment variable before running this script.")
 
 all_records = []
 for poi_type in POI_TYPES:
@@ -82,7 +90,7 @@ if len(all_records) == 0:
     print("API 未返回数据！请检查：")
     print("1. 高德Key是否为\"Web服务\"类型？（当前key可能是JS API类型）")
     print("2. 去 https://console.amap.com/dev/key/app 创建新的Web服务Key")
-    print("3. 将新Key填入本脚本顶部的 AMAP_KEY 变量")
+    print("3. 通过环境变量 AMAP_KEY 设置新 Key")
     print("=" * 50)
     print("\n脚本退出（不生成CSV）。换Key后再运行。")
     exit(1)

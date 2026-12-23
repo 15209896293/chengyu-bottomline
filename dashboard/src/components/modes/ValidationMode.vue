@@ -343,6 +343,10 @@ onBeforeUnmount(() => {
   </div>
 
   <template v-else>
+  <div class="panel-item accent" style="flex-shrink:0;">
+    <div class="panel-label">验证范围与当前任务的关系</div>
+    <div style="font-size:11px;line-height:1.7;">本页展示随包历史烈度与损失对照。它没有验证合肥真实救援覆盖、道路可通行性或干预收益；多震源图表为独立实验快照，不随当前任务震级重算。</div>
+  </div>
   <!-- ========== KPI Bar ========== -->
   <div class="kpi-bar">
     <div v-for="(item, i) in kpiItems" :key="i" class="kpi-cell">
@@ -373,7 +377,7 @@ onBeforeUnmount(() => {
           <CheckCircle2 :size="18" />
         </div>
         <div class="credibility-text">
-          <div class="credibility-title" :style="{ color: credibilityLevel.color }">近场可信度 · {{ credibilityLevel.tag }}</div>
+          <div class="credibility-title" :style="{ color: credibilityLevel.color }">报告内近场误差分级 · {{ credibilityLevel.tag }}</div>
           <div class="credibility-desc">{{ verdict?.credibility || '—' }}</div>
         </div>
       </div>
@@ -560,14 +564,14 @@ onBeforeUnmount(() => {
 
       <!-- 模型适用性结论 -->
       <div class="panel-item green">
-        <div class="panel-label"><CheckCircle2 :size="11" style="vertical-align:-1px;" /> 模型适用性</div>
-        <div class="conclusion-text">{{ summary?.model_applicability || '—' }}</div>
+        <div class="panel-label"><CheckCircle2 :size="11" style="vertical-align:-1px;" /> 适用范围仍需核验</div>
+        <div class="conclusion-text">历史震例对照仅覆盖部分烈度与简化损失计算。点源近似、区域差异、暴露数据和GDP流量折算会影响结果；尚不能据此判定全链路模型已通过验证。</div>
       </div>
 
       <!-- 主要结论 -->
       <div class="panel-item accent">
         <div class="panel-label"><Target :size="11" style="vertical-align:-1px;" /> 主要结论</div>
-        <div class="conclusion-text primary">{{ summary?.primary_conclusion || '—' }}</div>
+        <div class="conclusion-text primary">当前作品用于设定条件下的预案讨论。真实地震救援效果、实际采用情况和干预收益均未验证，建议单应同时保留假设、来源和待核事项。</div>
       </div>
     </div>
 

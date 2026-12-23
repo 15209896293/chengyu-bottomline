@@ -1,38 +1,21 @@
 /**
- * realTimeEngine.js — 前端实时推演引擎
- *
- * 与 Python 算法管线逐公式对齐（step20_reverse_stress / cascade_model）：
- *   - 俞言祥2013 烈度衰减（intensity_model._yu2013）
- *   - 基础功能率 6 档插值/外推（step20.interpolate_base_rates）
- *   - 迭代级联传播（cascade_model._iterate_to_convergence）
- *   - 崩溃判定（cascade_model.judge_collapse / system_status / city_collapsed）
- *
- * 用途：拖拽震级/参数 → 浏览器内实时重算，替代"切震级→加载 1.6MB JSON"。
- * 自检：selfTest() 与内嵌 Python 参考值对比（误差 < 0.001 视为一致）。
+ * 高级实验：迭代依赖折减与连续震级插值。
+ * 基础值来自经核对的随包六档 JSON，配置来自 modelSnapshot.json。
+ * 主流程使用 step15 单次依赖折减；此迭代方法输出不可与主流程混称。
+ * 连续震级与震中偏移均为代理试算，未验证真实震后效果。
  */
+import snapshot from './modelSnapshot.json' with { type: 'json' }
 
-// ═══════════════ 模型常量（与 config.yaml / collapse_threshold.csv 一致） ═══════════════
-const BASE_RATES_6 = [
-  { mag: 5.0, medical: 0.5423, rescue: 0.4156, transport: 0.6122, shelter: Math.min(11.5968, 1) },
-  { mag: 5.5, medical: 0.2676, rescue: 0.4156, transport: 0.6006, shelter: Math.min(3.4294, 1) },
-  { mag: 6.0, medical: 0.2617, rescue: 0.3766, transport: 0.5927, shelter: Math.min(1.9136, 1) },
-  { mag: 6.5, medical: 0.2617, rescue: 0.3636, transport: 0.5825, shelter: Math.min(1.0105, 1) },
-  { mag: 7.0, medical: 0.2441, rescue: 0.3333, transport: 0.5713, shelter: 0.4379 },
-  { mag: 7.5, medical: 0.2347, rescue: 0.3030, transport: 0.5566, shelter: 0.2454 },
-]
-
-const DEPENDENCY_MATRIX = {
-  medical: { transport: 0.45, rescue: 0.15 },
-  rescue: { transport: 0.55, medical: 0.20 },
-  shelter: { medical: 0.38, rescue: 0.52, transport: 0.20 },
-  transport: {},
-}
-
-const THRESHOLDS = { medical: 0.30, rescue: 0.40, transport: 0.50, shelter: 0.30 }
-
-const SYSTEM_KEYS = ['medical', 'transport', 'rescue', 'shelter']
-const SYSTEM_NAMES = { medical: '医疗', transport: '交通', rescue: '救援', shelter: '避难' }
-const SYSTEM_COLORS = { medical: '#FF4444', transport: '#FFB800', rescue: '#FF3366', shelter: '#00FF94' }
+const BASE_RATES_6 = Object.freeze(snapshot.snapshots.map(row => Object.freeze({
+  mag: row.magnitude, ...row.base,
+})))
+const DEPENDENCY_MATRIX = Object.freeze(Object.fromEntries(
+  Object.entries(snapshot.dependencyMatrix).map(([key, row]) => [key, Object.freeze({ ...row })]),
+))
+const THRESHOLDS = Object.freeze({ ...snapshot.thresholds })
+const SYSTEM_KEYS = Object.freeze(['medical', 'transport', 'rescue', 'shelter'])
+const SYSTEM_NAMES = Object.freeze({ medical: '医疗', transport: '交通', rescue: '救援', shelter: '避难' })
+const SYSTEM_COLORS = Object.freeze({ medical: '#FF4444', transport: '#FFB800', rescue: '#FF3366', shelter: '#00FF94' })
 
 // 俞言祥2013 系数（config.yaml intensity.yu2013）
 const YU2013_PARAMS = { c1: 1.785, c2: 1.352, c3: 1.038, c4: 0.017, c5: 0.494 }
@@ -48,6 +31,14 @@ export function calcIntensity(mag, distKm, params = YU2013_PARAMS) {
 
 // ═══════════════ 基础功能率插值/外推（与 step20 一致） ═══════════════
 export function interpolateBaseRates(mag, base = BASE_RATES_6) {
+  if (!Number.isFinite(mag)) throw new TypeError('震级必须为有限数值')
+  if (!Array.isArray(base) || base.length < 2) throw new TypeError('至少需要两档基础值')
+  for (let i = 0; i < base.length; i++) {
+    if (!Number.isFinite(base[i].mag) || (i > 0 && base[i].mag <= base[i - 1].mag)
+      || SYSTEM_KEYS.some(key => !Number.isFinite(base[i][key]) || base[i][key] < 0 || base[i][key] > 1)) {
+      throw new TypeError('基础值必须完整、按震级递增且在 0 至 1 之间')
+    }
+  }
   const mags = base.map(r => r.mag)
   const out = {}
   for (const key of ['medical', 'rescue', 'transport', 'shelter']) {
@@ -73,6 +64,9 @@ export function interpolateBaseRates(mag, base = BASE_RATES_6) {
 
 // ═══════════════ 级联迭代（与 cascade_model 逐行一致） ═══════════════
 export function cascadeIterate(baseRates, dep = DEPENDENCY_MATRIX, opts = {}) {
+  if (SYSTEM_KEYS.some(key => !Number.isFinite(baseRates?.[key]) || baseRates[key] < 0 || baseRates[key] > 1)) {
+    throw new TypeError('迭代需要四系统完整的基础功能率')
+  }
   const maxIter = opts.maxIterations || 100
   const tol = opts.tolerance || 0.0001
   const c = { ...baseRates }
@@ -119,18 +113,21 @@ export function computeCascade(baseRates, propagationFactor = 1.0, dep = DEPENDE
 
 // ═══════════════ 崩溃判定 ═══════════════
 export function judgeCollapse(ratio, systemKey, thresholds = THRESHOLDS) {
+  if (!Number.isFinite(ratio)) return null
   return ratio < (thresholds[systemKey] ?? 0.3)
 }
 
 export function systemStatus(ratio, systemKey, thresholds = THRESHOLDS) {
   const thr = thresholds[systemKey] ?? 0.3
-  if (ratio < thr) return '已崩溃'
+  if (!Number.isFinite(ratio)) return '暂无结果'
+  if (ratio < thr) return '低于设定阈值'
   if (ratio < thr * 1.2) return '级联风险'
   if (ratio < thr * 1.5) return '承压'
   return '正常'
 }
 
 export function cityCollapsed(cascade, thresholds = THRESHOLDS) {
+  if (SYSTEM_KEYS.some(k => !Number.isFinite(cascade?.[k]))) return null
   return SYSTEM_KEYS.some(k => judgeCollapse(cascade[k], k, thresholds))
 }
 
@@ -153,6 +150,8 @@ export function calcCityState(mag, opts = {}) {
     }
   }
   return {
+    method: snapshot.advancedMethod,
+    sourceVersion: snapshot.version,
     magnitude: Math.round(mag * 100) / 100,
     base,
     cascade,
@@ -210,6 +209,8 @@ export function calcCityStateAtOffset(mag, offsetKm, opts = {}) {
     }
   }
   return {
+    method: snapshot.advancedMethod,
+    sourceVersion: snapshot.version,
     magnitude: Math.round(mag * 100) / 100,
     offsetKm,
     dI,
@@ -223,22 +224,15 @@ export function calcCityStateAtOffset(mag, offsetKm, opts = {}) {
 
 // ═══════════════ 自检（Node 环境用） ═══════════════
 export function selfTest() {
-  // Python cascade_model.compute_all_magnitudes 参考值（compute_cascade, propagation=1.0）
-  const pyRef = {
-    5.0: { medical: 0.3998, transport: 0.6122, rescue: 0.2877, shelter: 0.4483 },
-    5.5: { medical: 0.1955, transport: 0.6006, rescue: 0.2721, shelter: 0.397 },
-    6.0: { medical: 0.1895, transport: 0.5927, rescue: 0.2449, shelter: 0.386 },
-    6.5: { medical: 0.1881, transport: 0.5825, rescue: 0.2346, shelter: 0.3815 },
-    7.0: { medical: 0.1737, transport: 0.5713, rescue: 0.2126, shelter: 0.1622 },
-    7.5: { medical: 0.1651, transport: 0.5566, rescue: 0.1908, shelter: 0.0884 },
-  }
+  // 由当前 Python CascadeModel 使用随包基础值计算；不拿 step15 输出验证迭代方法。
+  const pyRef = Object.fromEntries(snapshot.snapshots.map(row => [row.magnitude, row.iterativeReference]))
   const failures = []
   for (const [mStr, ref] of Object.entries(pyRef)) {
     const mag = Number(mStr)
     const state = calcCityState(mag)
     for (const k of SYSTEM_KEYS) {
       const err = Math.abs(state.cascade[k] - ref[k])
-      if (err > 0.001) failures.push(`M${mag} ${k}: JS=${state.cascade[k]} Python=${ref[k]} err=${err}`)
+      if (err > 0.00011) failures.push(`M${mag} ${k}: JS=${state.cascade[k]} Python=${ref[k]} err=${err}`)
     }
   }
   return failures

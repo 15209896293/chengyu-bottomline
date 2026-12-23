@@ -11,10 +11,11 @@ const props = defineProps({
   currentMode: { type: Number, required: true },
   statusTag: { type: String, default: '' },
   statusTagType: { type: String, default: 'green' },
-  magTag: { type: String, default: '' }
+  magTag: { type: String, default: '' },
+  canExport: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['switchMode'])
+const emit = defineEmits(['switchMode', 'export', 'guide'])
 </script>
 
 <template>
@@ -26,6 +27,10 @@ const emit = defineEmits(['switchMode'])
       :status-tag="statusTag"
       :status-tag-type="statusTagType"
       :mag-tag="magTag"
+      :can-export="canExport"
+      @export="emit('export')"
+      @guide="emit('guide')"
+      @evidence="emit('switchMode', 6)"
     />
     <!-- 分析流水线：7 模式的因果链定位 -->
     <AnalysisPipeline
@@ -40,10 +45,16 @@ const emit = defineEmits(['switchMode'])
         @switch="emit('switchMode', $event)"
       />
       <main>
-        <div class="main-content">
+        <div class="main-content task-main">
           <slot />
         </div>
       </main>
     </div>
   </div>
 </template>
+
+<style scoped>
+.task-main { overflow-y: auto; overflow-x: hidden; padding: 12px; gap: 10px; display: flex; flex-direction: column; }
+.task-main > :deep(*) { flex-shrink: 0; margin: 0; }
+@media (max-width: 900px) { .task-main { padding: 10px; } }
+</style>

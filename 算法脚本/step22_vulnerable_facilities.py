@@ -29,7 +29,7 @@ import geopandas as gpd
 from shapely.geometry import Point
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "数据文件"
-AMAP_KEY = "6b7b1ccf00f53270619fa4f84b8fc0e7"
+AMAP_KEY = os.environ.get("AMAP_KEY", "").strip()
 
 # 脆弱群体设施采集配置（高德 POI 分类/关键词）
 FACILITY_TYPES = [
@@ -48,6 +48,8 @@ FACILITY_TYPES = [
 
 def fetch_poi(keyword, poi_type, page=1, city="合肥", retries=2):
     """调用高德 /place/text 接口（含重试与配额识别）。"""
+    if not AMAP_KEY:
+        raise RuntimeError("Set the AMAP_KEY environment variable before running this script.")
     url = "https://restapi.amap.com/v3/place/text"
     params = {
         "key": AMAP_KEY,
@@ -68,11 +70,11 @@ def fetch_poi(keyword, poi_type, page=1, city="合肥", retries=2):
                     return None, 0, info  # 配额超限
                 return [], 0, info
             return data.get("pois", []), int(data.get("count", 0)), None
-        except Exception as e:
+        except Exception:
             if attempt < retries - 1:
                 time.sleep(1.0)
             else:
-                return [], 0, str(e)
+                return [], 0, "Request failed after retries"
     return [], 0, None
 
 

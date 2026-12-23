@@ -11,13 +11,10 @@ import {
   Loader2
 } from 'lucide-vue-next'
 import MapContainer from '../map/MapContainer.vue'
-import RealtimeProbe from './RealtimeProbe.vue'
+import { describeScenario } from '../../engine/analysisModel.js'
 
 // ==================== DATA ====================
-const COLLAPSE_THRESHOLD = 0.30
-
-// 暴露度缩放因子（相对M5.5）
-const EXPOSURE_SCALE = [0.15, 1.0, 1.5, 2.0, 2.8, 3.5]
+const THRESHOLDS = { medical: 0.30, rescue: 0.40, transport: 0.50, shelter: 0.30 }
 
 // 6震级系统功能率数据（从 JSON 异步加载）
 const allMagData = ref([])
@@ -158,6 +155,7 @@ const mapTools = [
 // ==================== STATE ====================
 const { magnitudes, currentMag, magIndex, setMagIndex } = useMagnitude()
 const { data, loading, error } = useDashboardData()
+const scenario = computed(() => describeScenario(data))
 
 const responseChartRef = ref(null)
 let responseChart = null
@@ -213,7 +211,7 @@ const currentData = computed(() => {
       cityC: collapse.city_collapse,
     }
   }
-  return allMagData.value[magIndex.value] || allMagData.value[1] || { mag: 5.5, medical: 0.268, rescue: 0.416, transport: 0.601, shelter: 1.0, resilience: 0.616, medC: true, resC: false, transC: false, shelC: false, cityC: true }
+  return null
 })
 
 const currentRadii = computed(() => intensityRadii[magIndex.value])
@@ -222,13 +220,12 @@ const currentRadii = computed(() => intensityRadii[magIndex.value])
 const districtData = computed(() => {
   const dl = data.charts?.district_loss
   if (!dl) return []
-  const scale = EXPOSURE_SCALE.value || EXPOSURE_SCALE[magIndex.value]
   return dl.map(d => ({
     name: d.district,
     pop: d.population,
-    exposed: Math.min(d.population, Math.round(d.exposed * scale)),
-    affected: Math.round(d.exposed * scale * 0.05),
-    loss: (d.loss * scale).toFixed(2),
+    exposed: Math.min(d.population, Math.round(d.exposed)),
+    affected: null,
+    loss: d.loss.toFixed(2),
     grids: 0,
     intensity: d.intensity
   }))
@@ -253,6 +250,7 @@ const totalAffected = computed(() => {
 // KPI Bar 8格
 const kpiItems = computed(() => {
   const d = currentData.value
+  if (!d) return []
   return [
     { label: '当前震级', value: 'M' + d.mag.toFixed(1), color: 'accent' },
     { label: '医疗功能率', value: (d.medical * 100).toFixed(1) + '%', color: kpiColor(d.medical, d.medC) },
@@ -260,7 +258,7 @@ const kpiItems = computed(() => {
     { label: '交通功能率', value: (d.transport * 100).toFixed(1) + '%', color: kpiColor(d.transport, d.transC) },
     { label: '避难功能率', value: (d.shelter * 100).toFixed(1) + '%', color: kpiColor(d.shelter, d.shelC) },
     { label: '暴露人口', value: (totalExposed.value / 10000).toFixed(0) + '万', color: 'accent' },
-    { label: '经济损失', value: '¥' + totalLoss.value.toFixed(0) + '亿', color: 'accent' },
+    { label: 'GDP比例折算参考', value: '¥' + totalLoss.value.toFixed(0) + '亿', color: 'accent' },
     { label: '韧性指数', value: d.resilience.toFixed(3), color: resilienceColor(d.resilience) }
   ]
 })
@@ -268,17 +266,19 @@ const kpiItems = computed(() => {
 // 4系统功能率条
 const systemGauges = computed(() => {
   const d = currentData.value
+  if (!d) return []
   return [
-    { name: '医疗', value: d.medical, collapsed: d.medC, color: sysColorVar(d.medical, d.medC) },
-    { name: '救援', value: d.rescue, collapsed: d.resC, color: sysColorVar(d.rescue, d.resC) },
-    { name: '交通', value: d.transport, collapsed: d.transC, color: sysColorVar(d.transport, d.transC) },
-    { name: '避难', value: d.shelter, collapsed: d.shelC, color: sysColorVar(d.shelter, d.shelC) }
+    { name: '医疗', value: d.medical, threshold: THRESHOLDS.medical, collapsed: d.medC, color: sysColorVar(d.medical, d.medC) },
+    { name: '救援', value: d.rescue, threshold: THRESHOLDS.rescue, collapsed: d.resC, color: sysColorVar(d.rescue, d.resC) },
+    { name: '交通', value: d.transport, threshold: THRESHOLDS.transport, collapsed: d.transC, color: sysColorVar(d.transport, d.transC) },
+    { name: '避难', value: d.shelter, threshold: THRESHOLDS.shelter, collapsed: d.shelC, color: sysColorVar(d.shelter, d.shelC) }
   ]
 })
 
 // 崩溃告警列表
 const alerts = computed(() => {
   const d = currentData.value
+  if (!d) return []
   return [
     { name: '医疗', collapsed: d.medC },
     { name: '救援', collapsed: d.resC },
@@ -291,14 +291,15 @@ const alerts = computed(() => {
 // 状态横幅
 const statusBanner = computed(() => {
   const d = currentData.value
-  if (d.medC && !d.resC) {
-    return { icon: Zap, color: 'var(--state-error)', bg: 'rgba(255, 68, 68,0.15)', border: 'rgba(255, 68, 68,0.3)', title: 'M' + d.mag.toFixed(1) + ' 医疗系统崩溃', desc: '功能率降至' + (d.medical * 100).toFixed(1) + '%，44%医院不可达' }
-  } else if (d.resC && !d.shelC) {
-    return { icon: AlertOctagon, color: 'var(--state-orange)', bg: 'rgba(255, 51, 102,0.15)', border: 'rgba(255, 51, 102,0.3)', title: 'M' + d.mag.toFixed(1) + ' 救援系统崩溃', desc: '医疗+救援双系统崩溃，级联传播中' }
-  } else if (d.shelC) {
-    return { icon: AlertTriangle, color: 'var(--state-error)', bg: 'rgba(255, 68, 68,0.15)', border: 'rgba(255, 68, 68,0.3)', title: 'M' + d.mag.toFixed(1) + ' 3系统级联崩溃', desc: '医疗/救援/避难崩溃，城市全面失能' }
+  const names = systemGauges.value.filter(g => g.collapsed).map(g => g.name)
+  return {
+    icon: names.length ? AlertTriangle : ShieldCheck,
+    color: names.length ? 'var(--state-error)' : 'var(--state-success)',
+    bg: names.length ? 'rgba(255,68,68,.12)' : 'rgba(0,255,148,.12)',
+    border: names.length ? 'rgba(255,68,68,.3)' : 'rgba(0,255,148,.3)',
+    title: d ? `M${d.mag.toFixed(1)} · 独立评估` : '等待情景数据',
+    desc: names.length ? `${names.join('、')}低于设定阈值；下一步查看系统依赖的额外影响。` : '独立评估未触及设定阈值；仍需比较连锁影响。'
   }
-  return { icon: ShieldCheck, color: 'var(--state-success)', bg: 'rgba(0, 255, 148,0.15)', border: 'rgba(0, 255, 148,0.3)', title: 'M' + d.mag.toFixed(1) + ' 全系统正常', desc: '所有生命线系统功能率高于30%阈值' }
 })
 
 // 滑块stops
@@ -357,7 +358,8 @@ const dualThresholdTable = computed(() => {
 
 // 韧性指数仪表
 const resilienceInfo = computed(() => {
-  const r = currentData.value.resilience
+  const r = currentData.value?.resilience
+  if (r == null) return { value: '—', label: '暂无数据', colorVar: 'var(--av-muted-foreground)', barWidth: '0%' }
   const colorKey = resilienceColor(r)
   const label = r >= 0.65 ? '高韧性' : r >= 0.5 ? '中等韧性' : r >= 0.4 ? '较低韧性' : '低韧性'
   const colorVar = colorKey === 'green' ? 'var(--state-success)' : colorKey === 'yellow' ? 'var(--state-warning)' : colorKey === 'accent' ? 'var(--av-primary)' : 'var(--state-error)'
@@ -508,7 +510,7 @@ function getChartOption() {
             {
               yAxis: 30,
               lineStyle: { color: '#FF4444', type: 'dashed', width: 1, opacity: 0.5 },
-              label: { show: true, formatter: '30%阈值', color: '#FF4444', fontSize: 8, position: 'end' }
+              label: { show: true, formatter: '医/避30%参考', color: '#FF4444', fontSize: 8, position: 'end' }
             },
             {
               xAxis: idx,
@@ -671,7 +673,7 @@ onUnmounted(() => {
     <Loader2 :size="24" class="spin" />
     <span style="margin-left:8px;font-size:12px;color:var(--av-muted-foreground);">加载临界数据...</span>
   </div>
-  <div v-else>
+  <div v-else-if="currentData">
     <!-- ========== KPI Bar ========== -->
     <div class="kpi-bar">
       <div v-for="(item, i) in kpiItems" :key="i" class="kpi-cell">
@@ -685,8 +687,10 @@ onUnmounted(() => {
 
       <!-- === Left Panel === -->
       <div class="col-panel">
-        <!-- 实时推演探针 -->
-        <RealtimeProbe />
+        <div class="panel-item accent">
+          <div class="panel-label">这次情景改变了什么</div>
+          <div style="font-size:11px;line-height:1.7;">选择震级，比较独立功能率与考虑系统依赖后的功能率。功能率是设施通达等指标构成的模型量，不等于居民获救概率。</div>
+        </div>
 
         <!-- Status Banner -->
         <div class="status-banner" :style="{ borderColor: statusBanner.border }">
@@ -703,7 +707,7 @@ onUnmounted(() => {
         <div class="scrubber-box">
           <div class="scrubber-display">
             <div class="scrubber-value">{{ currentMag.toFixed(1) }}</div>
-            <div class="scrubber-label">MAGNITUDE · 里氏震级</div>
+            <div class="scrubber-label">预设震级 · 读取随包计算结果</div>
           </div>
           <div
             class="scrubber-track"
@@ -737,18 +741,18 @@ onUnmounted(() => {
         </div>
 
         <!-- System Gauges -->
-        <div class="section-label">4系统功能率</div>
+        <div class="section-label">独立功能率 · 标线为各系统阈值</div>
         <div v-for="g in systemGauges" :key="g.name" class="sys-row">
           <span class="sys-name" :style="{ color: g.color }">{{ g.name }}</span>
           <div class="sys-bar-wrap">
             <div class="sys-bar-fill" :style="{ width: (g.value * 100).toFixed(1) + '%', background: g.color }"></div>
-            <div class="sys-threshold" style="left:30%;"></div>
+            <div class="sys-threshold" :style="{ left: (g.threshold * 100) + '%' }" :title="'设定阈值 '+(g.threshold * 100)+'%' "></div>
           </div>
           <span class="sys-val" :style="{ color: g.color }">{{ (g.value * 100).toFixed(1) }}%</span>
         </div>
 
         <!-- Collapse Alerts -->
-        <div class="section-label">崩溃告警</div>
+        <div class="section-label">独立评估状态（模型阈值）</div>
         <div>
           <div
             v-for="a in alerts"
@@ -760,7 +764,7 @@ onUnmounted(() => {
               class="alert-dot"
               :style="{ background: a.collapsed ? 'var(--state-error)' : 'var(--state-success)' }"
             ></span>
-            {{ a.name }}{{ a.name === '城市整体' ? '' : '系统' }}{{ a.collapsed ? '已崩溃' : '正常' }}
+            {{ a.name }}{{ a.collapsed ? '低于设定阈值' : '未低于设定阈值' }}
           </div>
         </div>
 
@@ -803,8 +807,8 @@ onUnmounted(() => {
           <!-- Legend -->
           <div class="map-legend">
             <div><span style="color:#FF4444;">●</span>医院不可达 <span style="color:#FFB800;">●</span>部分可达 <span style="color:#00FF94;">●</span>可达</div>
-            <div><span style="color:#FF4444;">━</span>关键路段(阻断) <span style="color:#5A6B82;">─</span>断裂带</div>
-            <div><span style="color:#FF4444;">◎</span>VI度 <span style="color:#FFB800;">◎</span>V度 <span style="color:#00FF94;">◎</span>IV度</div>
+            <div><span style="color:#FF4444;">━</span>模拟完全阻断 <span style="color:#FF4444;">┄</span>断裂带</div>
+            <div>烈度点：<span style="color:#FF4444;">● ≥VIII</span> <span style="color:#FF3366;">● VII</span> <span style="color:#FFB800;">● VI</span> <span style="color:#00FF94;">● V</span></div>
           </div>
 
           <!-- District Tooltip -->
@@ -817,7 +821,7 @@ onUnmounted(() => {
             <div style="border-top:1px solid var(--av-border);margin-bottom:4px;"></div>
             <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>总人口</span><span style="color:var(--av-foreground);font-family:var(--av-font-mono);">{{ tooltipData.pop }}</span></div>
             <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>暴露人口</span><span style="color:var(--state-error);font-family:var(--av-font-mono);">{{ tooltipData.exposed }}</span></div>
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>经济损失</span><span style="color:var(--state-error);font-family:var(--av-font-mono);">{{ tooltipData.loss }}</span></div>
+            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>GDP比例折算参考</span><span style="color:var(--state-error);font-family:var(--av-font-mono);">{{ tooltipData.loss }}</span></div>
             <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>平均烈度</span><span style="color:var(--av-foreground);font-family:var(--av-font-mono);">{{ tooltipData.avgIntensity }}</span></div>
             <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>网格数</span><span style="color:var(--av-foreground);font-family:var(--av-font-mono);">{{ tooltipData.grids }}</span></div>
           </div>
@@ -829,7 +833,7 @@ onUnmounted(() => {
           <div class="chart-panel">
             <div class="chart-panel-title">
               <span>4系统功能率响应曲线 · 6震级</span>
-              <span style="color:var(--state-error);font-size:10px;">━ 30% 崩溃阈值</span>
+              <span style="color:var(--av-muted-foreground);font-size:10px;">独立口径 · 医/避30% 救40% 交50%</span>
             </div>
             <div class="chart-body">
               <div ref="responseChartRef" style="width:100%;height:100%;"></div>
@@ -839,8 +843,8 @@ onUnmounted(() => {
           <!-- Collapse Threshold Table -->
           <div class="chart-panel">
             <div class="chart-panel-title">
-              <span>崩溃阈值表 · 6震级</span>
-              <span style="color:var(--state-error);font-size:10px;">红色=崩溃</span>
+              <span>独立评估表 · 6档预设情景</span>
+              <span style="color:var(--state-error);font-size:10px;">红色=低于设定阈值</span>
             </div>
             <div class="chart-body" style="overflow-y:auto;">
               <table class="mini-table">
@@ -876,11 +880,11 @@ onUnmounted(() => {
       <div class="col-panel">
         <!-- District Loss Ranking -->
         <div class="panel-item red">
-          <div class="panel-label">9区县损失排名 · M{{ currentMag.toFixed(1) }}</div>
+          <div class="panel-label">GDP比例折算参考排名 · M{{ currentMag.toFixed(1) }}</div>
           <template v-for="d in districtRanking" :key="d.name">
             <div class="data-row">
               <span class="data-row-key">{{ d.name }}</span>
-              <span class="data-row-val" :style="{ color: d.color }">¥{{ d.loss }}M</span>
+              <span class="data-row-val" :style="{ color: d.color }">¥{{ d.loss }}亿</span>
             </div>
             <div class="bar-mini">
               <div class="bar-mini-fill" :style="{ width: d.pct + '%', background: d.color }"></div>
@@ -888,16 +892,28 @@ onUnmounted(() => {
           </template>
         </div>
 
+        <div v-if="scenario.valid" class="panel-item accent">
+          <div class="panel-label">考虑依赖后，变化了多少</div>
+          <table class="mini-table">
+            <thead><tr><th>系统</th><th>独立</th><th>依赖后</th><th>阈值</th></tr></thead>
+            <tbody><tr v-for="row in scenario.rows" :key="row.key">
+              <td>{{ row.name }}</td><td>{{ (row.base * 100).toFixed(1) }}%</td>
+              <td :style="{ color: row.breached ? 'var(--state-error)' : 'var(--state-success)' }">{{ (row.after * 100).toFixed(1) }}%</td>
+              <td>{{ (row.threshold * 100).toFixed(0) }}%</td>
+            </tr></tbody>
+          </table>
+          <div style="font-size:10px;color:var(--av-muted-foreground);margin-top:6px;">{{ scenario.method }}。下一步查看依赖关系；数值来自同一随包情景。</div>
+        </div>
         <!-- Summary -->
         <div class="panel-item accent">
           <div class="panel-label">震级汇总</div>
           <div class="data-row"><span class="data-row-key">暴露人口</span><span class="data-row-val" style="color:var(--av-primary);">{{ (totalExposed / 10000).toFixed(1) }}万</span></div>
           <div class="data-row"><span class="data-row-key">受灾人口</span><span class="data-row-val">{{ (totalAffected / 10000).toFixed(1) }}万</span></div>
-          <div class="data-row"><span class="data-row-key">经济损失</span><span class="data-row-val" style="color:var(--state-error);">¥{{ totalLoss.toFixed(0) }}亿</span></div>
-          <div class="data-row"><span class="data-row-key">平均损失率</span><span class="data-row-val" style="color:var(--state-warning);">{{ ((totalLoss / 11000) * 100).toFixed(1) }}%</span></div>
+          <div class="data-row"><span class="data-row-key">GDP比例折算参考</span><span class="data-row-val" style="color:var(--state-error);">¥{{ totalLoss.toFixed(0) }}亿</span></div>
+          <div style="font-size:10px;color:var(--av-muted-foreground);">此项未以资本存量计算，不作为真实直接经济损失。</div>
           <div class="data-row">
-            <span class="data-row-key">城市状态</span>
-            <span class="tag" :class="currentData.cityC ? 'tag-red' : 'tag-green'">{{ currentData.cityC ? '已崩溃' : '正常' }}</span>
+            <span class="data-row-key">独立评估状态</span>
+            <span class="tag" :class="currentData.cityC ? 'tag-red' : 'tag-green'">{{ currentData.cityC ? '存在阈值不足' : '未触及阈值' }}</span>
           </div>
         </div>
 
@@ -929,12 +945,12 @@ onUnmounted(() => {
           <div class="panel-label">双档阈值敏感性</div>
           <div style="display:flex;gap:6px;margin-bottom:6px;">
             <div style="flex:1;padding:4px 6px;border:1px solid var(--av-border);border-radius:4px;background:rgba(255,68,68,0.06);">
-              <div style="font-size:8px;color:var(--av-muted-foreground);">保守阈值</div>
+              <div style="font-size:8px;color:var(--av-muted-foreground);">较低功能阈值</div>
               <div style="font-size:14px;font-weight:700;color:var(--state-error);font-family:var(--av-font-mono);">M{{ dualThresholdTable.conservativeCritical?.toFixed(1) }}</div>
               <div style="font-size:7px;color:var(--av-muted-foreground);">医&lt;.30 救&lt;.40</div>
             </div>
             <div style="flex:1;padding:4px 6px;border:1px solid var(--av-border);border-radius:4px;background:rgba(255,184,0,0.06);">
-              <div style="font-size:8px;color:var(--av-muted-foreground);">宽松阈值</div>
+              <div style="font-size:8px;color:var(--av-muted-foreground);">较高功能阈值</div>
               <div style="font-size:14px;font-weight:700;color:var(--state-warning);font-family:var(--av-font-mono);">M{{ dualThresholdTable.lenientCritical?.toFixed(1) }}</div>
               <div style="font-size:7px;color:var(--av-muted-foreground);">医&lt;.50 救&lt;.50</div>
             </div>
@@ -943,8 +959,8 @@ onUnmounted(() => {
             <tbody>
               <tr>
                 <th>M</th>
-                <th colspan="2">保守</th>
-                <th colspan="2">宽松</th>
+                <th colspan="2">较低阈值</th>
+                <th colspan="2">较高阈值</th>
               </tr>
               <tr v-for="row in dualThresholdTable.rows" :key="row.mag">
                 <td>{{ row.mag.toFixed(1) }}</td>
@@ -960,7 +976,7 @@ onUnmounted(() => {
             </tbody>
           </table>
           <div style="font-size:8px;color:var(--av-muted-foreground);margin-top:4px;line-height:1.4;">
-            独立评估临界 M6.5 → 级联后两档均提前，证明结论不依赖阈值设定
+            这是独立实验快照。较高功能阈值会更早触发不足，不能据此证明结论不依赖阈值；完整适用范围见高级分析。
           </div>
         </div>
       </div>

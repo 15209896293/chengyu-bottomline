@@ -1,0 +1,229 @@
+{
+  "version": "bundled-20260801-step15-v1",
+  "mainMethod": "单次依赖折减（随包 step15 口径）",
+  "mainSource": "算法脚本/step15_cascade_propagation.py",
+  "advancedMethod": "迭代依赖折减（cascade_model.py；与主流程为不同方法）",
+  "thresholds": {
+    "medical": 0.3,
+    "rescue": 0.4,
+    "transport": 0.5,
+    "shelter": 0.3
+  },
+  "dependencyMatrix": {
+    "medical": {
+      "transport": 0.45,
+      "rescue": 0.15,
+      "shelter": 0.0,
+      "medical": 0.0
+    },
+    "rescue": {
+      "transport": 0.55,
+      "medical": 0.2,
+      "shelter": 0.0,
+      "rescue": 0.0
+    },
+    "shelter": {
+      "medical": 0.38,
+      "rescue": 0.52,
+      "transport": 0.2,
+      "shelter": 0.0
+    },
+    "transport": {
+      "medical": 0.0,
+      "rescue": 0.0,
+      "shelter": 0.0,
+      "transport": 0.0
+    }
+  },
+  "iteration": {
+    "maxIterations": 100,
+    "tolerance": 0.0001
+  },
+  "snapshots": [
+    {
+      "magnitude": 5.0,
+      "generatedAt": "2026-08-01T09:16:58",
+      "epicenter": {
+        "lng": 117.2795,
+        "lat": 31.949
+      },
+      "source": "dashboard/public/data/dashboard_M5.0.json",
+      "sha256": "6324561e0ef4d5df145806ab81c622c7b56be0953556b182084c10e7c7f99461",
+      "base": {
+        "medical": 0.6608,
+        "transport": 0.8985,
+        "rescue": 0.71,
+        "shelter": 1.0
+      },
+      "causal": {
+        "medical": 0.6306,
+        "transport": 0.8985,
+        "rescue": 0.6456,
+        "shelter": 0.687
+      },
+      "iterativeReference": {
+        "medical": 0.5943,
+        "transport": 0.8985,
+        "rescue": 0.616,
+        "shelter": 0.6632
+      }
+    },
+    {
+      "magnitude": 5.5,
+      "generatedAt": "2026-08-01T09:16:58",
+      "epicenter": {
+        "lng": 117.2795,
+        "lat": 31.949
+      },
+      "source": "dashboard/public/data/dashboard_M5.5.json",
+      "sha256": "9ebcc2d581b56685a5359b4cc4795374deb9397e90d4ffa4fad4ae735ec1dd4c",
+      "base": {
+        "medical": 0.6455,
+        "transport": 0.6602,
+        "rescue": 0.5996,
+        "shelter": 1.0
+      },
+      "causal": {
+        "medical": 0.5468,
+        "transport": 0.6602,
+        "rescue": 0.4654,
+        "shelter": 0.5571
+      },
+      "iterativeReference": {
+        "medical": 0.5008,
+        "transport": 0.6602,
+        "rescue": 0.4389,
+        "shelter": 0.5349
+      }
+    },
+    {
+      "magnitude": 6.0,
+      "generatedAt": "2026-08-01T09:16:58",
+      "epicenter": {
+        "lng": 117.2795,
+        "lat": 31.949
+      },
+      "source": "dashboard/public/data/dashboard_M6.0.json",
+      "sha256": "4fd8807fffeb5ff85ecb2eabea332d5a898dfb71602f683346dc61f4ee896fe2",
+      "base": {
+        "medical": 0.6009,
+        "transport": 0.6058,
+        "rescue": 0.4481,
+        "shelter": 1.0
+      },
+      "causal": {
+        "medical": 0.4943,
+        "transport": 0.6058,
+        "rescue": 0.3332,
+        "shelter": 0.4861
+      },
+      "iterativeReference": {
+        "medical": 0.4433,
+        "transport": 0.6058,
+        "rescue": 0.3119,
+        "shelter": 0.4664
+      }
+    },
+    {
+      "magnitude": 6.5,
+      "generatedAt": "2026-08-01T09:16:58",
+      "epicenter": {
+        "lng": 117.2795,
+        "lat": 31.949
+      },
+      "source": "dashboard/public/data/dashboard_M6.5.json",
+      "sha256": "5181f72baf54af08dc0e821498739224f57ec34a5969b860710adb344148e2e2",
+      "base": {
+        "medical": 0.5681,
+        "transport": 0.585,
+        "rescue": 0.381,
+        "shelter": 0.636
+      },
+      "causal": {
+        "medical": 0.462,
+        "transport": 0.585,
+        "rescue": 0.2782,
+        "shelter": 0.2898
+      },
+      "iterativeReference": {
+        "medical": 0.4107,
+        "transport": 0.585,
+        "rescue": 0.2594,
+        "shelter": 0.2783
+      }
+    },
+    {
+      "magnitude": 7.0,
+      "generatedAt": "2026-08-01T09:16:58",
+      "epicenter": {
+        "lng": 117.2795,
+        "lat": 31.949
+      },
+      "source": "dashboard/public/data/dashboard_M7.0.json",
+      "sha256": "47891392800e7bbee175581bffb4d8a75811c9a8dcd347a693d11791fc5a6df0",
+      "base": {
+        "medical": 0.2676,
+        "transport": 0.5729,
+        "rescue": 0.3333,
+        "shelter": 0.3583
+      },
+      "causal": {
+        "medical": 0.2162,
+        "transport": 0.5729,
+        "rescue": 0.235,
+        "shelter": 0.1386
+      },
+      "iterativeReference": {
+        "medical": 0.1907,
+        "transport": 0.5729,
+        "rescue": 0.2137,
+        "shelter": 0.1341
+      }
+    },
+    {
+      "magnitude": 7.5,
+      "generatedAt": "2026-08-01T09:16:58",
+      "epicenter": {
+        "lng": 117.2795,
+        "lat": 31.949
+      },
+      "source": "dashboard/public/data/dashboard_M7.5.json",
+      "sha256": "a0c54be51553372f606196cd88c78dc5a47275084e681e95d5c2ae2e060b8ec9",
+      "base": {
+        "medical": 0.2347,
+        "transport": 0.5566,
+        "rescue": 0.303,
+        "shelter": 0.2333
+      },
+      "causal": {
+        "medical": 0.1879,
+        "transport": 0.5566,
+        "rescue": 0.2105,
+        "shelter": 0.0866
+      },
+      "iterativeReference": {
+        "medical": 0.1651,
+        "transport": 0.5566,
+        "rescue": 0.1908,
+        "shelter": 0.0841
+      }
+    }
+  ],
+  "interventionAssumptions": {
+    "source": "算法脚本/step26_decision_support.py:30-39；数据文件/prevention_strategy.csv",
+    "calibrationMagnitude": 6.5,
+    "validated": false,
+    "roadCostYi": 0.2,
+    "medicalPointCostYi": 0.5,
+    "fullRoadCount": 10,
+    "medicalPointCount": 3,
+    "roadGains": {
+      "medical": 0.1584,
+      "rescue": 0.1515,
+      "transport": 0,
+      "shelter": 0
+    },
+    "pointGainMedical": 0.001,
+    "note": "来自旧版脚本的假设提升量；道路和医疗增益按加法合成，跨震级复用未经验证。未重算道路阻断、逐路段效果或医院实际接诊能力。"
+  }
+}

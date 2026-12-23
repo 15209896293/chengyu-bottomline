@@ -1,5 +1,6 @@
 import { ref, reactive, watch } from 'vue'
 import { useMagnitude } from './useMagnitude'
+import { createScenarioLoader } from '../engine/scenarioLoader.js'
 
 /**
  * Dashboard 数据加载 composable
@@ -90,85 +91,26 @@ async function loadAllCascadeSummary() {
   allCascade.value = summary
 }
 
-// 请求ID — 防止快速切换震级时竞态条件（仅最新请求的结果会被应用）
-let lastRequestId = 0
-// 进度模拟计时器
-let progressTimer = null
-
-/**
- * 启动加载进度模拟（0→90 平滑递增，真实加载完成后再跳到 100）
- */
-function startProgress() {
-  clearInterval(progressTimer)
-  loadingProgress.value = 0
-  progressTimer = setInterval(() => {
-    if (loadingProgress.value < 90) {
-      // 越接近 90 增长越慢，营造真实加载感
-      const remain = 90 - loadingProgress.value
-      loadingProgress.value = Math.min(90, loadingProgress.value + remain * 0.12 + 1)
-    }
-  }, 120)
+function clearData() {
+  for (const key of Object.keys(data)) data[key] = null
 }
 
-/**
- * 完成加载进度（置 100）
- */
-function finishProgress() {
-  clearInterval(progressTimer)
-  progressTimer = null
-  loadingProgress.value = 100
-}
-
-// 监听震级变化，自动加载数据
-watch(currentMag, async (mag) => {
-  const reqId = ++lastRequestId
-  loading.value = true
-  error.value = null
-  startProgress()
-  try {
-    const json = await loadDashboard(mag)
-    // 过期请求丢弃，避免竞态覆盖最新数据
-    if (reqId !== lastRequestId) return
-    updateData(json)
-  } catch (e) {
-    if (reqId !== lastRequestId) return
-    error.value = e.message
-    console.error(e)
-  } finally {
-    if (reqId === lastRequestId) {
-      finishProgress()
-      loading.value = false
-    }
-  }
-}, { immediate: true })
+const loader = createScenarioLoader({
+  fetcher: async mag => {
+    const response = await fetch(`${import.meta.env.BASE_URL}data/dashboard_M${mag.toFixed(1)}.json`)
+    if (!response.ok) throw new Error(`加载 M${mag.toFixed(1)} 数据失败: ${response.status}`)
+    return response.json()
+  },
+  onStart() { clearData(); loading.value = true; loadingProgress.value = 0; error.value = null },
+  onData: updateData,
+  onError(e) { clearData(); error.value = e.message },
+  onFinish() { loading.value = false; loadingProgress.value = 100 },
+})
+watch(currentMag, mag => loader.load(mag), { immediate: true })
 
 export function useDashboardData() {
   return {
-    data,
-    loading,
-    loadingProgress,
-    error,
-    allCascade,
-    loadAllCascadeSummary,
-    reload: async () => {
-      cache.clear()
-      const reqId = ++lastRequestId
-      loading.value = true
-      error.value = null
-      startProgress()
-      try {
-        const json = await loadDashboard(currentMag.value)
-        if (reqId !== lastRequestId) return
-        updateData(json)
-      } catch (e) {
-        if (reqId !== lastRequestId) return
-        error.value = e.message
-      } finally {
-        if (reqId === lastRequestId) {
-          finishProgress()
-          loading.value = false
-        }
-      }
-    },
+    data, loading, loadingProgress, error, allCascade, loadAllCascadeSummary,
+    reload: () => loader.load(currentMag.value, { refresh: true }),
   }
 }

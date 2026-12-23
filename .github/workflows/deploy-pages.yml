@@ -33,7 +33,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
 
@@ -43,6 +43,8 @@ jobs:
 
       - name: Build
         working-directory: dashboard
+        env:
+          VITE_STATIC_PAGES: 'true'
         run: npm run build
 
       - name: Upload Pages artifact

@@ -11,6 +11,9 @@ const { currentMag, magnitudes } = useMagnitude()
 
 // 敏感性数据
 const sensitivity = computed(() => data.sensitivity || null)
+const sandboxRoot = ref(null)
+let chartResizeObserver = null
+let disposed = false
 
 // ==================== INTERACTIVE SANDBOX ====================
 // 参数滑块状态：param -> 当前值
@@ -160,9 +163,14 @@ onMounted(() => {
   initParamValues()
   loadGlobalReport()
   initCharts()
+  chartResizeObserver = new ResizeObserver(handleResize)
+  if (sandboxRoot.value) chartResizeObserver.observe(sandboxRoot.value)
+  observeChartSizes()
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  chartResizeObserver?.disconnect()
   destroyCharts()
 })
 
@@ -177,13 +185,21 @@ let ciChart = null
 let collapseChart = null
 let distChart = null
 
+function observeChartSizes() {
+  for (const element of [tornadoChartRef.value, ciChartRef.value, collapseChartRef.value, distChartRef.value]) {
+    if (element) chartResizeObserver?.observe(element)
+  }
+}
+
 function initCharts() {
+  if (disposed) return
   // 幂等初始化：已 init 的实例不重复创建，仅在 chart 容器已渲染（ref 非空）时补建
   if (tornadoChartRef.value && !tornadoChart) tornadoChart = echarts.init(tornadoChartRef.value)
   if (ciChartRef.value && !ciChart) ciChart = echarts.init(ciChartRef.value)
   if (collapseChartRef.value && !collapseChart) collapseChart = echarts.init(collapseChartRef.value)
   if (distChartRef.value && !distChart) distChart = echarts.init(distChartRef.value)
   updateAllCharts()
+  observeChartSizes()
 }
 
 function destroyCharts() {
@@ -220,117 +236,56 @@ watch(currentMag, () => {
 
 // ==================== TORNADO CHART ====================
 function updateTornadoChart() {
-  if (!tornadoChart || !sensitivity.value?.tornado) return
-
+  if (!tornadoChart || !sensitivity.value?.tornado?.length) return
   const tornado = sensitivity.value.tornado
-  const baseResilience = tornado[0]?.base_resilience || 0.35
-  // 当前交互参数在 tornado 中的索引（-1 表示无高亮）
-  const activeIdx = activeParam.value
-    ? tornado.findIndex(t => t.param === activeParam.value)
-    : -1
-
-  const labels = tornado.map(t => t.label)
-  const lowData = tornado.map((t, i) => ({
-    value: [t.low_resilience, baseResilience],
-    itemStyle: { color: i === activeIdx ? '#FF8A8A' : '#FF4444' }
-  }))
-  const highData = tornado.map((t, i) => ({
-    value: [baseResilience, t.high_resilience],
-    itemStyle: { color: i === activeIdx ? '#5EEAB6' : '#00FF94' }
-  }))
-
+  const base = tornado[0].base_resilience
+  const activeIdx = activeParam.value ? tornado.findIndex(t => t.param === activeParam.value) : -1
+  const values = [base, ...tornado.flatMap(t => [t.low_resilience, t.high_resilience])]
+  const span = Math.max(...values) - Math.min(...values)
+  const padding = Math.max(span * .12, .015)
+  const compact = (tornadoChartRef.value?.clientWidth || 600) < 570
+  const barSeries = (name, low) => ({
+    name, type: 'custom',
+    renderItem(params, api) {
+      const start = api.coord([api.value(1), api.value(0)])
+      const end = api.coord([api.value(2), api.value(0)])
+      const active = params.dataIndex === activeIdx
+      const color = low ? (active ? '#FF91A7' : '#FF607F') : (active ? '#68F2C0' : '#00D9A0')
+      const height = Math.min(13, api.size([0, 1])[1] * .28)
+      return {
+        type: 'rect',
+        shape: { x: Math.min(start[0], end[0]), y: start[1] + (low ? -height - 1 : 1), width: Math.max(Math.abs(end[0] - start[0]), 1.5), height },
+        style: { fill: color, opacity: active ? 1 : .8, stroke: active ? '#DCE6F0' : color, lineWidth: active ? 1 : 0 },
+      }
+    },
+    encode: { x: [1, 2], y: 0 },
+    data: tornado.map((t, index) => [index, base, low ? t.low_resilience : t.high_resilience]),
+  })
   tornadoChart.setOption({
+    animationDurationUpdate: 180,
     backgroundColor: 'transparent',
-    grid: { left: 140, right: 60, top: 30, bottom: 30 },
+    grid: { left: compact ? 108 : 138, right: 22, top: 20, bottom: 42 },
     xAxis: {
-      type: 'value',
-      min: 0.2,
-      max: 0.5,
-      axisLine: { lineStyle: { color: '#1B2640' } },
-      axisLabel: { color: '#5A6B82', fontSize: 11 },
-      splitLine: { lineStyle: { color: '#0B1018' } },
-      name: '韧性指数',
-      nameLocation: 'middle',
-      nameGap: 25,
-      nameTextStyle: { color: '#5A6B82', fontSize: 11 },
+      type: 'value', min: Math.max(0, Math.min(...values) - padding), max: Math.min(1, Math.max(...values) + padding),
+      axisLine: { lineStyle: { color: '#26394F' } }, axisLabel: { color: '#91A2B7', fontSize: 10, formatter: v => v.toFixed(2) },
+      splitLine: { lineStyle: { color: '#1B2B40', type: 'dashed' } },
+      name: '韧性指数', nameLocation: 'middle', nameGap: 28, nameTextStyle: { color: '#71849B', fontSize: 10 },
     },
     yAxis: {
-      type: 'category',
-      data: labels,
-      axisLine: { lineStyle: { color: '#1B2640' } },
-      axisLabel: {
-        formatter: (value, index) => index === activeIdx ? `{a|${value}}` : `{n|${value}}`,
-        rich: {
-          a: { color: '#00D9FF', fontSize: 13, fontWeight: 'bold' },
-          n: { color: '#DCE6F0', fontSize: 12 },
-        },
-      },
-      inverse: true,
+      type: 'category', data: tornado.map(t => t.label), inverse: true,
+      axisLine: { show: false }, axisTick: { show: false },
+      axisLabel: { formatter: (value, index) => index === activeIdx ? `{a|${value}}` : `{n|${value}}`,
+        rich: { a: { color: '#00D9FF', fontSize: compact ? 10 : 11, fontWeight: 'bold' }, n: { color: '#B8C7D9', fontSize: compact ? 9 : 10 } } },
     },
     series: [
-      {
-        name: '低值',
-        type: 'custom',
-        renderItem: (params, api) => {
-          const isActive = params.dataIndex === activeIdx
-          const start = api.coord([api.value(0), api.value(1)])
-          const end = api.coord([api.value(1), api.value(1)])
-          const h = isActive ? 22 : 16
-          const baseStyle = api.visual('style')
-          return {
-            type: 'rect',
-            shape: { x: start[0], y: start[1] - h / 2, width: end[0] - start[0], height: h },
-            style: isActive
-              ? { ...baseStyle, shadowBlur: 16, shadowColor: api.visual('color') }
-              : baseStyle,
-          }
-        },
-        encode: { x: [0, 1], y: 1 },
-        data: lowData,
-      },
-      {
-        name: '高值',
-        type: 'custom',
-        renderItem: (params, api) => {
-          const isActive = params.dataIndex === activeIdx
-          const start = api.coord([api.value(0), api.value(1)])
-          const end = api.coord([api.value(1), api.value(1)])
-          const h = isActive ? 22 : 16
-          const baseStyle = api.visual('style')
-          return {
-            type: 'rect',
-            shape: { x: start[0], y: start[1] - h / 2, width: end[0] - start[0], height: h },
-            style: isActive
-              ? { ...baseStyle, shadowBlur: 16, shadowColor: api.visual('color') }
-              : baseStyle,
-          }
-        },
-        encode: { x: [0, 1], y: 1 },
-        data: highData,
-      },
-      {
-        name: '基准线',
-        type: 'line',
-        data: labels.map(() => baseResilience),
-        symbol: 'none',
-        lineStyle: { color: '#00D9FF', width: 2, type: 'dashed' },
-        markPoint: {
-          data: [{ coord: [baseResilience, 0], symbol: 'none' }],
-        },
-      },
+      barSeries('参数取低值', true), barSeries('参数取高值', false),
+      { name: '基准线', type: 'line', data: tornado.map((_, i) => [base, i]), symbol: 'none', lineStyle: { color: '#00D9FF', width: 1.5, type: 'dashed' }, silent: true },
     ],
-    tooltip: {
-      trigger: 'item',
-      formatter: (p) => {
-        const t = tornado[p.dataIndex]
-        if (!t) return ''
-        return `<b>${t.label}</b><br/>` +
-               `低值: ${t.low_resilience.toFixed(4)} (参数=${t.low.toFixed(3)})<br/>` +
-               `高值: ${t.high_resilience.toFixed(4)} (参数=${t.high.toFixed(3)})<br/>` +
-               `范围: ${t.resilience_range.toFixed(4)}`
-      },
-    },
-  })
+    tooltip: { trigger: 'item', backgroundColor: '#101D2D', borderColor: '#26394F', textStyle: { color: '#DCE6F0', fontSize: 11 }, formatter: p => {
+      const t = tornado[p.dataIndex]
+      return t ? `<b>${t.label}</b><br/>参数取低值 ${t.low.toFixed(3)} → 指数 ${t.low_resilience.toFixed(4)}<br/>参数取高值 ${t.high.toFixed(3)} → 指数 ${t.high_resilience.toFixed(4)}<br/>基准指数 ${base.toFixed(4)}` : ''
+    } },
+  }, true)
 }
 
 // ==================== CONFIDENCE INTERVAL CHART ====================
@@ -368,19 +323,20 @@ function updateCIChart() {
           const p5 = api.coord([api.value(0), api.value(1)])
           const p95 = api.coord([api.value(0), api.value(2)])
           const mean = api.coord([api.value(0), api.value(3)])
+          const color = ci[params.dataIndex]?.color || ['#00D9FF', '#FFB800', '#FF607F', '#00D9A0'][params.dataIndex % 4]
           return {
             type: 'group',
             children: [
               { type: 'rect', shape: { x: p5[0] - 15, y: p95[1], width: 30, height: p5[1] - p95[1] },
-                style: { fill: api.visual('color'), opacity: 0.2 } },
+                style: { fill: color, opacity: 0.2 } },
               { type: 'line', shape: { x1: p5[0] - 15, y1: p95[1], x2: p5[0] + 15, y2: p95[1] },
-                style: { stroke: api.visual('color'), lineWidth: 2 } },
+                style: { stroke: color, lineWidth: 2 } },
               { type: 'line', shape: { x1: p5[0] - 15, y1: p5[1], x2: p5[0] + 15, y2: p5[1] },
-                style: { stroke: api.visual('color'), lineWidth: 2 } },
+                style: { stroke: color, lineWidth: 2 } },
               { type: 'line', shape: { x1: p5[0], y1: p95[1], x2: p5[0], y2: p5[1] },
-                style: { stroke: api.visual('color'), lineWidth: 1, opacity: 0.5 } },
+                style: { stroke: color, lineWidth: 1, opacity: 0.5 } },
               { type: 'circle', shape: { cx: mean[0], cy: mean[1], r: 5 },
-                style: { fill: api.visual('color') } },
+                style: { fill: color } },
             ],
           }
         },
@@ -437,7 +393,7 @@ function updateCollapseChart() {
       min: 0,
       max: 1,
       axisLine: { lineStyle: { color: '#1B2640' } },
-      axisLabel: { color: '#5A6B82', fontSize: 11, formatter: '{value*100}%' },
+      axisLabel: { color: '#5A6B82', fontSize: 11, formatter: value => `${Math.round(value * 100)}%` },
       splitLine: { lineStyle: { color: '#0B1018' } },
     },
     series: [{
@@ -572,7 +528,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="sandbox-mode">
+  <div ref="sandboxRoot" class="sandbox-mode">
     <!-- Loading -->
     <div v-if="loading" class="loading-state">
       <Loader2 :size="32" class="spin" />
@@ -643,7 +599,7 @@ onBeforeUnmount(() => {
               <SlidersHorizontal :size="16" class="title-icon" />
               <div>
                 <div class="panel-title">参数交互沙盘</div>
-                <div class="panel-sub">拖动滑块模拟参数变化 · 实时预测韧性指数（一阶 OAT 叠加）</div>
+                <div class="panel-sub">拖动滑块查看一阶 OAT 线性近似；不重跑完整算法，蒙特卡洛图来自随包报告</div>
               </div>
             </div>
             <button class="reset-btn" @click="resetParams">
@@ -651,6 +607,32 @@ onBeforeUnmount(() => {
               <span>重置基准</span>
             </button>
           </div>
+          <!-- Resilience Summary（跟随滑块，拖动时结果同屏可见） -->
+          <div class="resilience-summary">
+            <div class="summary-item">
+              <span class="summary-label">近似韧性指数</span>
+              <span class="summary-value" :class="resilienceDeltaClass">
+                {{ estimatedResilience != null ? estimatedResilience.toFixed(4) : '--' }}
+              </span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">基准韧性指数</span>
+              <span class="summary-value muted">{{ baseResilience != null ? baseResilience.toFixed(4) : '--' }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">偏移 Δ</span>
+              <span class="summary-value" :class="resilienceDeltaClass">
+                <template v-if="resilienceDelta != null">
+                  {{ resilienceDelta >= 0 ? '+' : '' }}{{ resilienceDelta.toFixed(4) }}
+                  <span class="summary-delta-pct">
+                    ({{ resilienceDeviationPct >= 0 ? '+' : '' }}{{ resilienceDeviationPct.toFixed(2) }}%)
+                  </span>
+                </template>
+                <template v-else>--</template>
+              </span>
+            </div>
+          </div>
+
           <!-- Slider Groups -->
           <div class="slider-groups">
             <div class="slider-group" v-for="group in sliderGroups" :key="group.key">
@@ -695,42 +677,16 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-          <!-- Resilience Summary（跟随滑块，拖动时结果同屏可见） -->
-          <div class="resilience-summary">
-            <div class="summary-item">
-              <span class="summary-label">预测韧性指数</span>
-              <span class="summary-value" :class="resilienceDeltaClass">
-                {{ estimatedResilience != null ? estimatedResilience.toFixed(4) : '--' }}
-              </span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">基准韧性指数</span>
-              <span class="summary-value muted">{{ baseResilience != null ? baseResilience.toFixed(4) : '--' }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">偏移 Δ</span>
-              <span class="summary-value" :class="resilienceDeltaClass">
-                <template v-if="resilienceDelta != null">
-                  {{ resilienceDelta >= 0 ? '+' : '' }}{{ resilienceDelta.toFixed(4) }}
-                  <span class="summary-delta-pct">
-                    ({{ resilienceDeviationPct >= 0 ? '+' : '' }}{{ resilienceDeviationPct.toFixed(2) }}%)
-                  </span>
-                </template>
-                <template v-else>--</template>
-              </span>
-            </div>
-          </div>
-
         <!-- Tornado Chart -->
         <div class="panel panel-tornado">
           <div class="panel-header">
             <span class="panel-title">参数敏感性龙卷风图</span>
             <span class="panel-sub">OAT ±20% · 基准韧性指数 = {{ sensitivity.tornado?.[0]?.base_resilience?.toFixed(4) }}</span>
           </div>
-          <div ref="tornadoChartRef" class="chart-area" style="height: 320px;"></div>
+          <div ref="tornadoChartRef" class="chart-area tornado-chart"></div>
           <div class="legend-row">
-            <span class="legend-item"><span class="dot red"></span>参数低值（韧性下降）</span>
-            <span class="legend-item"><span class="dot green"></span>参数高值（韧性上升）</span>
+            <span class="legend-item"><span class="dot red"></span>参数取低值</span>
+            <span class="legend-item"><span class="dot green"></span>参数取高值</span>
             <span class="legend-item"><span class="dot cyan"></span>基准线</span>
           </div>
         </div>
@@ -800,9 +756,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .sandbox-mode {
-  height: 100%;
-  overflow-y: auto;
-  padding: 16px;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  overflow: visible;
+  padding: 0;
 }
 
 .loading-state,
@@ -889,13 +848,15 @@ onBeforeUnmount(() => {
 /* Grid */
 .sandbox-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(360px, .92fr) minmax(0, 1.08fr);
+  align-items: stretch;
   gap: 12px;
 }
 
 .panel-tornado {
-  grid-column: 1 / -1;
+  min-width: 0;
 }
+.tornado-chart { flex: 1; min-height: 400px; }
 
 .panel-importance {
   grid-column: 1 / -1;
@@ -906,7 +867,8 @@ onBeforeUnmount(() => {
   background: var(--bg2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 14px;
+  padding: 16px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -914,7 +876,8 @@ onBeforeUnmount(() => {
 .panel-header {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: flex-start;
+  gap: 12px;
   margin-bottom: 8px;
 }
 
@@ -925,8 +888,9 @@ onBeforeUnmount(() => {
 }
 
 .panel-sub {
-  font-size: var(--text-caption);
-  color: var(--muted);
+  font-size: 10px;
+  color: #71849B;
+  line-height: 1.7;
 }
 
 .chart-area {
@@ -1049,7 +1013,7 @@ onBeforeUnmount(() => {
 
 /* ==================== Interactive Sandbox ==================== */
 .panel-sandbox {
-  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .panel-title-group {
@@ -1064,6 +1028,8 @@ onBeforeUnmount(() => {
 }
 
 .reset-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1086,8 +1052,9 @@ onBeforeUnmount(() => {
 
 /* Resilience Summary */
 .resilience-summary {
-  display: flex;
-  gap: 28px;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  gap: 12px;
   padding: 12px 16px;
   background: var(--bg3);
   border-radius: var(--radius-md);
@@ -1108,7 +1075,8 @@ onBeforeUnmount(() => {
 }
 
 .summary-value {
-  font-size: var(--text-title);
+  flex-wrap: wrap;
+  font-size: 16px;
   font-weight: 600;
   font-family: var(--font-mono);
   color: var(--ink);
@@ -1129,18 +1097,19 @@ onBeforeUnmount(() => {
 
 /* Slider Groups */
 .slider-groups {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .slider-group {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
 }
 
 .group-title {
+  grid-column: 1 / -1;
   font-size: var(--text-caption);
   font-weight: 600;
   color: var(--primary);
@@ -1153,7 +1122,8 @@ onBeforeUnmount(() => {
   background: var(--bg3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 10px 12px;
+  padding: 9px 10px;
+  min-width: 0;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
@@ -1164,18 +1134,21 @@ onBeforeUnmount(() => {
 
 .slider-card-head {
   display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   margin-bottom: 8px;
 }
 
 .slider-label {
-  font-size: var(--text-body);
-  color: var(--ink);
+  font-size: 10px;
+  color: #B8C7D9;
 }
 
 .slider-values {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
   font-family: var(--font-mono);
@@ -1188,7 +1161,7 @@ onBeforeUnmount(() => {
 }
 
 .slider-base {
-  font-size: var(--text-micro);
+  font-size: 9px;
   color: var(--muted);
 }
 
@@ -1246,6 +1219,8 @@ onBeforeUnmount(() => {
 
 .slider-card-foot {
   display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
   justify-content: space-between;
   align-items: center;
   margin-top: 6px;
@@ -1267,11 +1242,26 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 900px) {
-  .slider-groups {
-    grid-template-columns: 1fr;
-  }
+  .sandbox-grid { grid-template-columns: 1fr; }
+  .panel-tornado, .panel-importance { grid-column: 1; }
+  .slider-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tornado-chart { min-height: 340px; }
   .resilience-summary {
     gap: 16px;
   }
+}
+@media (max-width: 540px) {
+  .stats-bar { gap: 8px; }
+  .stat-item { min-width: 135px; padding: 10px; }
+  .panel { padding: 12px; }
+  .slider-group { grid-template-columns: 1fr; }
+  .panel-header { flex-wrap: wrap; }
+  .legend-row { gap: 10px; flex-wrap: wrap; }
+  .legend-item { font-size: 10px; }
+  .summary-label { font-size: 10px; }
+  .summary-value { font-size: 14px; }
+  .resilience-summary { padding: 12px; gap: 9px; }
+  .param-label { width: 95px; font-size: 11px; }
+  .importance-row { padding: 8px; gap: 6px; }
 }
 </style>

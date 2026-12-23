@@ -2,15 +2,12 @@
 import { ref, computed, onMounted } from 'vue'
 import { Zap, SlidersHorizontal, MapPin, Link2 } from 'lucide-vue-next'
 import { calcCityState, calcCityStateAtOffset, SYSTEM_KEYS, SYSTEM_NAMES, SYSTEM_COLORS } from '../../engine/realTimeEngine.js'
-import { useMagnitude } from '../../composables/useMagnitude.js'
 
 // ==================== 实时推演状态 ====================
 const mag = ref(6.0)              // 连续震级 M5.0-7.5
 const depTm = ref(0.45)           // 交通→医疗依赖（实时可调）
 const offsetKm = ref(0)           // 震中偏移（沿断裂带走向，正=北）
 const distanceProfile = ref(null) // 人口距离档案
-const { magnitudes, currentMag, setMagnitude } = useMagnitude()
-const synced = ref(false)         // 是否已联动全局震级
 
 onMounted(async () => {
   try {
@@ -23,15 +20,6 @@ onMounted(async () => {
     }
   } catch (e) { /* 用引擎内置默认 */ }
 })
-
-// 松手联动：把探针震级同步到全局（round 到最近 0.5 档）→ 页面地图/KPI/图表联动
-function syncGlobalMag() {
-  const nearest = magnitudes.reduce((best, m) => Math.abs(m - mag.value) < Math.abs(best - mag.value) ? m : best, magnitudes[0])
-  setMagnitude(nearest)
-  mag.value = nearest
-  synced.value = true
-  setTimeout(() => { synced.value = false }, 2000)
-}
 
 const state = computed(() => {
   const dep = {
@@ -60,9 +48,8 @@ const bars = computed(() => SYSTEM_KEYS.map(k => ({
 // 城市状态
 const cityLabel = computed(() => {
   const s = state.value
-  if (s.cityCollapsed) return { text: '城市已崩溃', color: 'var(--state-error)' }
-  if (s.collapsedCount > 0) return { text: '部分系统承压', color: 'var(--state-warning)' }
-  return { text: '全系统正常', color: 'var(--state-success)' }
+  if (s.cityCollapsed) return { text: '探针结果存在阈值不足', color: 'var(--state-error)' }
+  return { text: '探针结果未低于设定阈值', color: 'var(--state-success)' }
 })
 
 const offsetInfo = computed(() => {
@@ -80,16 +67,15 @@ const offsetInfo = computed(() => {
   <div class="probe-panel">
     <div class="probe-header">
       <Zap :size="11" style="vertical-align:-1px;" color="var(--state-warning)" />
-      <span>实时推演引擎 · 连续震级</span>
-      <span class="probe-tag">REALTIME</span>
+      <span>浏览器近似探针 · 连续震级</span>
+      <span class="probe-tag">独立实验</span>
     </div>
 
     <!-- 连续震级滑块 -->
     <div class="probe-row">
       <div class="probe-label">震级 M<span class="probe-val">{{ mag.toFixed(1) }}</span>
-        <span v-if="synced" class="probe-sync"><Link2 :size="9" style="vertical-align:-1px;" /> 已联动全局</span>
       </div>
-      <input v-model.number="mag" type="range" min="5.0" max="7.5" step="0.1" class="probe-range" @change="syncGlobalMag" />
+      <input v-model.number="mag" aria-label="独立探针震级" type="range" min="5.0" max="7.5" step="0.1" class="probe-range" />
       <div class="probe-scale"><span>M5.0</span><span>M7.5</span></div>
     </div>
 
@@ -123,7 +109,7 @@ const offsetInfo = computed(() => {
               {{ (b.ratio * 100).toFixed(1) }}%
             </span>
             <span v-if="b.drop > 0.005" class="probe-drop">▼{{ (b.drop * 100).toFixed(1) }}%</span>
-            <span class="probe-status" :class="b.collapsed ? 'collapsed' : ''">{{ b.status }}</span>
+            <span class="probe-status" :class="b.collapsed ? 'collapsed' : ''">{{ b.collapsed ? '低于阈值' : '未低于阈值' }}</span>
           </span>
         </div>
         <div class="probe-track">
@@ -134,9 +120,9 @@ const offsetInfo = computed(() => {
 
     <!-- 城市状态 -->
     <div class="probe-city" :style="{ color: cityLabel.color, borderColor: cityLabel.color + '44' }">
-      {{ cityLabel.text }} · {{ state.collapsedCount }}/4 系统崩溃
+      {{ cityLabel.text }} · {{ state.collapsedCount }}/4 系统低于阈值
     </div>
-    <div class="probe-note">拖动实时计算（浏览器内引擎）：震级/破裂位置/依赖权重任意组合</div>
+    <div class="probe-note">连续插值、迭代反馈和破裂偏移均采用近似；与主任务单次依赖折减的方法不同。修改仅影响本探针，不回写主任务地图与建议。</div>
   </div>
 </template>
 

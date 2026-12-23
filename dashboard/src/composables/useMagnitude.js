@@ -7,7 +7,7 @@ import { ref, computed } from 'vue'
 
 const MAGNITUDES = [5.0, 5.5, 6.0, 6.5, 7.0, 7.5]
 
-const currentMag = ref(5.5) // 默认M5.5（崩溃临界点）
+const currentMag = ref(6.0) // 默认演示情景，不预先假定是否越过保障阈值
 
 export function useMagnitude() {
   const magIndex = computed(() => {

@@ -35,3 +35,9 @@ uii设计/archive_旧4模式模板/
 # 离线演示包（可随时重新打包，不入库）
 城域底线_离线演示包.zip
 数据文件/archive_presim_v1.4/
+
+# Local credentials
+.env
+.env.*
+!.env.example
+.playwright-mcp/
