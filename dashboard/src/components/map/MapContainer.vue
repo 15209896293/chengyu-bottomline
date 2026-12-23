@@ -101,7 +101,7 @@ onMounted(() => {
     center: props.center,
     zoom: props.zoom,
     zoomControl: false,
-    scrollWheelZoom: false,
+    scrollWheelZoom: true,
     attributionControl: true,
     preferCanvas: true, // Canvas 渲染器，高效渲染大量矢量要素
     minZoom: 8,

@@ -25,6 +25,11 @@ async function openPage(width) {
   page.on('pageerror', error => page.testErrors.push(error.message))
   await page.route('**/*', route => {
     const target = new URL(route.request().url())
+    if (target.hostname.endsWith('.is.autonavi.com')) {
+      return route.fulfill({ contentType: 'image/png', body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=', 'base64'
+      ) })
+    }
     return target.origin === 'http://127.0.0.1:5198' ? route.continue() : route.abort()
   })
   await page.goto(url)
@@ -130,5 +135,34 @@ test('failed scenario can be retried and rapid switching keeps the latest select
     await page.locator('.analysis-stage:visible').waitFor()
     assert.equal(await magnitude.inputValue(), '6.5')
     await page.getByText('M6.5 情景', { exact: true }).waitFor()
+  } finally { await page.close() }
+})
+
+test('map supports wheel zoom and zoom buttons', { timeout: 30000 }, async () => {
+  const page = await openPage(1559)
+  try {
+    const map = page.locator('.leaflet-map').first()
+    await map.locator('img.leaflet-tile').first().waitFor()
+    await page.waitForLoadState('networkidle')
+    const level = () => map.locator('img.leaflet-tile').evaluateAll(images =>
+      Math.max(...images.map(image => Number(new URL(image.src).searchParams.get('z'))))
+    )
+    const initial = await level()
+    await map.hover()
+    await page.mouse.wheel(0, -60)
+    await page.waitForFunction(z => [...document.querySelectorAll('.leaflet-map img.leaflet-tile')]
+      .some(image => Number(new URL(image.src).searchParams.get('z')) > z), initial)
+    await page.waitForTimeout(600)
+    const zoomed = await level()
+    await map.locator('.leaflet-control-zoom-out').click()
+    await page.waitForFunction(z => {
+      const images = [...document.querySelectorAll('.leaflet-map img.leaflet-tile')]
+      return images.length && images.every(image => Number(new URL(image.src).searchParams.get('z')) < z)
+    }, zoomed)
+    const reduced = await level()
+    await map.locator('.leaflet-control-zoom-in').click()
+    await page.waitForFunction(z => [...document.querySelectorAll('.leaflet-map img.leaflet-tile')]
+      .some(image => Number(new URL(image.src).searchParams.get('z')) > z), reduced)
+    assert.deepEqual(page.testErrors, [])
   } finally { await page.close() }
 })
