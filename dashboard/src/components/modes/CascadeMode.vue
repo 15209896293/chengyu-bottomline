@@ -301,15 +301,12 @@ function updateChart() {
     shelter: sys.shelter?.collapse_threshold ?? 0.30,
   }
 
-  // 使用 allCascade 汇总数据，如果未加载则用默认值
-  const chartData = allCascade.value.length > 0 ? allCascade.value : magnitudes.map(m => {
-    const sys = cascade.value?.systems || {}
-    return {
-      medical: sys.medical?.cascade_ratio || 0,
-      rescue: sys.rescue?.cascade_ratio || 0,
-      transport: sys.transport?.cascade_ratio || 0,
-      shelter: sys.shelter?.cascade_ratio || 0,
-    }
+  // 未读取的情景留空，避免把当前值重复显示为其他震级的结果。
+  const chartData = magnitudes.map(m => {
+    const summary = allCascade.value.find(row => row.mag === m)
+    if (summary) return summary
+    const systems = m === currentMag.value ? cascade.value?.systems : null
+    return Object.fromEntries(NODE_KEYS.map(key => [key, systems?.[key]?.cascade_ratio ?? null]))
   })
 
   chartInstance.setOption({
@@ -323,7 +320,7 @@ function updateChart() {
       formatter(params) {
         let s = params[0].axisValue + '<br/>'
         params.forEach(p => {
-          s += p.marker + p.seriesName + ': ' + (p.value * 100).toFixed(1) + '%<br/>'
+          s += p.marker + p.seriesName + ': ' + (p.value == null ? '未读取' : (p.value * 100).toFixed(1) + '%') + '<br/>'
         })
         return s
       }
@@ -585,8 +582,9 @@ watch(currentStepIdx, () => {
   updateEvoChart()
 })
 
-onMounted(async () => {
-  await loadAllCascadeSummary()
+onMounted(() => {
+  // Render the current scenario immediately while cross-scenario data loads.
+  loadAllCascadeSummary()
   nextTick(() => {
     initChart()
     if (chartRef.value) {
@@ -883,8 +881,8 @@ onBeforeUnmount(() => {
   </div>
 
   <!-- ========== 时间步进推演面板（全宽） ========== -->
-  <details v-if="timeSteps.length" class="evo-panel" @toggle="nextTick(() => evoChartInstance?.resize())">
-    <summary style="cursor:pointer;font-size:12px;color:var(--av-primary);padding:7px;">高级实验：假设时间演化（方法与主任务不同）</summary>
+  <section v-if="timeSteps.length" class="evo-panel" aria-label="假设时间演化">
+    <h3 style="font-size:12px;color:var(--av-primary);padding:7px;">高级实验：假设时间演化（方法与主任务不同）</h3>
     <p style="font-size:11px;color:var(--av-muted-foreground);padding:7px;">此面板为独立迭代时间实验，不代表真实灾情，也不能把其时点结果与上方单次依赖结果直接拼接。</p>
     <!-- 标题栏 + 播放控制 -->
     <div class="evo-header">
@@ -947,7 +945,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
-  </details>
+  </section>
   </template>
   </div>
 </template>

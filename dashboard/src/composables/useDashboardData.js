@@ -78,7 +78,9 @@ function clearData() {
 
 const loader = createScenarioLoader({
   fetcher: mag => scenarioData.load(mag),
-  onStart() { clearData(); loading.value = true; loadingProgress.value = 0; error.value = null },
+  // Retain the previous snapshot while loading so the active view stays mounted.
+  // The shell hides it until the requested snapshot is ready.
+  onStart() { loading.value = true; loadingProgress.value = 0; error.value = null },
   onData: updateData,
   onError(e) { clearData(); error.value = e.message },
   onFinish() { loading.value = false; loadingProgress.value = 100 },

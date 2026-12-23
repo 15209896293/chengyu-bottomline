@@ -12,6 +12,8 @@ import {
 } from 'lucide-vue-next'
 import MapContainer from '../map/MapContainer.vue'
 import { describeScenario } from '../../engine/analysisModel.js'
+import { scenarioData } from '../../services/scenarioData.js'
+import { createStepPlayback } from '../../engine/stepPlayback.js'
 
 // ==================== DATA ====================
 const THRESHOLDS = { medical: 0.30, rescue: 0.40, transport: 0.50, shelter: 0.30 }
@@ -38,13 +40,10 @@ async function loadDualThreshold() {
 // 加载全部6震级的系统功能率数据（用于响应曲线和崩溃阈值表）
 async function loadAllMagData() {
   if (allMagData.value.length > 0) return
-  const summary = []
-  for (const mag of magnitudes) {
+  const summary = await Promise.all(magnitudes.map(async mag => {
     try {
-      const resp = await fetch(`${import.meta.env.BASE_URL}data/dashboard_M${mag.toFixed(1)}.json`)
-      if (resp.ok) {
-        const json = await resp.json()
-        summary.push({
+      const json = await scenarioData.load(mag)
+      return {
           mag,
           medical: json.charts?.collapse?.medical_ratio ?? 0,
           rescue: json.charts?.collapse?.rescue_ratio ?? 0,
@@ -56,13 +55,13 @@ async function loadAllMagData() {
           transC: json.charts?.collapse?.transport_collapse ?? false,
           shelC: json.charts?.collapse?.shelter_collapse ?? false,
           cityC: json.charts?.collapse?.city_collapse ?? false,
-        })
       }
     } catch (e) {
       console.error(`Failed to load M${mag}:`, e)
     }
-  }
-  allMagData.value = summary
+    return null
+  }))
+  allMagData.value = summary.filter(Boolean)
 }
 
 // SVG地图：9区县多边形
@@ -159,9 +158,15 @@ const scenario = computed(() => describeScenario(data))
 
 const responseChartRef = ref(null)
 let responseChart = null
+let responseResizeObserver = null
 
 const isPlaying = ref(false)
-let playInterval = null
+const playback = createStepPlayback({
+  count: magnitudes.length,
+  getIndex: () => magIndex.value,
+  setIndex: setMagIndex,
+  onPlayingChange: value => { isPlaying.value = value },
+})
 
 const isDragging = ref(false)
 const scrubberTrackRef = ref(null)
@@ -432,7 +437,7 @@ function toggleLayer(layer) {
 function getChartOption() {
   const idx = magIndex.value
   const magLabels = magnitudes.map(m => 'M' + m.toFixed(1))
-  const chartData = allMagData.value.length > 0 ? allMagData.value : magnitudes.map(() => ({ medical: 0, rescue: 0, transport: 0, shelter: 0 }))
+  const chartData = magnitudes.map(mag => allMagData.value.find(row => row.mag === mag) ?? null)
   return {
     grid: { left: 38, right: 18, top: 28, bottom: 25 },
     legend: {
@@ -449,7 +454,7 @@ function getChartOption() {
       formatter: (params) => {
         let html = '<div style="color:#00D9FF;font-weight:600;margin-bottom:2px;">' + params[0].axisValue + '</div>'
         params.forEach(p => {
-          html += '<div>' + p.marker + ' ' + p.seriesName + ': ' + p.value.toFixed(1) + '%</div>'
+          html += '<div>' + p.marker + ' ' + p.seriesName + ': ' + (typeof p.value === 'number' ? p.value.toFixed(1) + '%' : '未读取') + '</div>'
         })
         return html
       }
@@ -471,7 +476,7 @@ function getChartOption() {
     series: [
       {
         name: '医疗', type: 'line', smooth: true,
-        data: chartData.map(d => +((d.medical || 0) * 100).toFixed(1)),
+        data: chartData.map(d => d?.medical == null ? null : +(d.medical * 100).toFixed(1)),
         lineStyle: { color: '#FF4444', width: 2 },
         itemStyle: { color: '#FF4444' },
         symbol: 'circle',
@@ -479,7 +484,7 @@ function getChartOption() {
       },
       {
         name: '救援', type: 'line', smooth: true,
-        data: chartData.map(d => +((d.rescue || 0) * 100).toFixed(1)),
+        data: chartData.map(d => d?.rescue == null ? null : +(d.rescue * 100).toFixed(1)),
         lineStyle: { color: '#FF3366', width: 2 },
         itemStyle: { color: '#FF3366' },
         symbol: 'circle',
@@ -487,7 +492,7 @@ function getChartOption() {
       },
       {
         name: '交通', type: 'line', smooth: true,
-        data: chartData.map(d => +((d.transport || 0) * 100).toFixed(1)),
+        data: chartData.map(d => d?.transport == null ? null : +(d.transport * 100).toFixed(1)),
         lineStyle: { color: '#FFB800', width: 2 },
         itemStyle: { color: '#FFB800' },
         symbol: 'circle',
@@ -496,7 +501,8 @@ function getChartOption() {
       {
         name: '避难', type: 'line', smooth: true,
         data: chartData.map(d => {
-          const v = d.shelter || 0
+          if (d?.shelter == null) return null
+          const v = d.shelter
           return +(Math.min(v, 1.0) * 100).toFixed(1)
         }),
         lineStyle: { color: '#00FF94', width: 2 },
@@ -544,6 +550,7 @@ function handleResize() {
 
 // ==================== SCRUBBER INTERACTION ====================
 function onScrubberMouseDown(e) {
+  pausePlay()
   isDragging.value = true
   updateScrubberFromX(e.clientX)
 }
@@ -565,32 +572,21 @@ function updateScrubberFromX(clientX) {
 }
 
 function onStopClick(idx) {
+  pausePlay()
   setMagIndex(idx)
 }
 
 // ==================== PLAY / PAUSE / RESET ====================
 function togglePlay() {
   if (isPlaying.value) {
-    pausePlay()
+    playback.stop(true)
   } else {
-    startPlay()
+    playback.play()
   }
 }
 
-function startPlay() {
-  isPlaying.value = true
-  playInterval = setInterval(() => {
-    const next = (magIndex.value + 1) % 6
-    setMagIndex(next)
-  }, 1500)
-}
-
-function pausePlay() {
-  isPlaying.value = false
-  if (playInterval) {
-    clearInterval(playInterval)
-    playInterval = null
-  }
+function pausePlay(resume = false) {
+  playback.stop(resume)
 }
 
 function resetPlay() {
@@ -639,6 +635,19 @@ watch(allMagData, () => {
   updateChart()
 })
 
+watch(responseChartRef, (element, previous) => {
+  responseResizeObserver?.disconnect()
+  if (previous && responseChart) {
+    responseChart.dispose()
+    responseChart = null
+  }
+  if (element) {
+    nextTick(() => initChart())
+    responseResizeObserver = new ResizeObserver(() => responseChart?.resize())
+    responseResizeObserver.observe(element)
+  }
+})
+
 // 当数据加载完成、内容渲染后初始化图表（处理 v-if/v-else 时序问题）
 watch(() => !loading.value && !!data.kpi, (visible) => {
   if (visible) {
@@ -647,8 +656,8 @@ watch(() => !loading.value && !!data.kpi, (visible) => {
 })
 
 // ==================== LIFECYCLE ====================
-onMounted(async () => {
-  await loadAllMagData()
+onMounted(() => {
+  loadAllMagData()
   loadDualThreshold()
   nextTick(() => {
     initChart()
@@ -659,11 +668,12 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  responseResizeObserver?.disconnect()
   document.removeEventListener('mousemove', onScrubberMouseMove)
   document.removeEventListener('mouseup', onScrubberMouseUp)
   window.removeEventListener('resize', handleResize)
   if (responseChart) responseChart.dispose()
-  if (playInterval) clearInterval(playInterval)
+  playback.stop()
 })
 </script>
 
@@ -673,7 +683,7 @@ onUnmounted(() => {
     <Loader2 :size="24" class="spin" />
     <span style="margin-left:8px;font-size:12px;color:var(--av-muted-foreground);">加载临界数据...</span>
   </div>
-  <div v-else-if="currentData">
+  <div v-else-if="currentData" class="threshold-content">
     <!-- ========== KPI Bar ========== -->
     <div class="kpi-bar">
       <div v-for="(item, i) in kpiItems" :key="i" class="kpi-cell">
@@ -729,14 +739,14 @@ onUnmounted(() => {
             <span v-for="m in magnitudes" :key="m">{{ m.toFixed(1) }}</span>
           </div>
           <div class="scrubber-controls">
-            <div class="scr-btn" :class="{ active: isPlaying }" @click="togglePlay">
+            <button type="button" class="scr-btn" :class="{ active: isPlaying }" @click="togglePlay">
               <component :is="isPlaying ? Pause : Play" class="w-3 h-3" />
               {{ isPlaying ? '暂停' : '播放' }}
-            </div>
-            <div class="scr-btn" @click="resetPlay">
+            </button>
+            <button type="button" class="scr-btn" @click="resetPlay">
               <RotateCcw class="w-3 h-3" />
               重置
-            </div>
+            </button>
           </div>
         </div>
 

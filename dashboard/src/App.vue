@@ -1,6 +1,6 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
-import { ArrowRight, RotateCcw, LoaderCircle } from 'lucide-vue-next'
+import { RotateCcw, LoaderCircle } from 'lucide-vue-next'
 import { useMode } from './composables/useMode.js'
 import { useMagnitude } from './composables/useMagnitude.js'
 import { useDashboardData } from './composables/useDashboardData.js'
@@ -32,6 +32,11 @@ const evidence = computed(() => loading.value || error.value ? null : buildTaskE
 const guideOpen = ref(false)
 const reportOpen = ref(false)
 const isCore = computed(() => currentMode.value <= 4)
+// Keep the active view alive while another magnitude loads, including playback state.
+const coreReadyOnce = ref(false)
+watch([loading, error, scenario], () => {
+  if (!loading.value && !error.value && scenario.value.valid) coreReadyOnce.value = true
+}, { immediate: true })
 const statusTag = computed(() => {
   if (!isCore.value) return '高级 · 独立实验快照'
   if (loading.value) return '正在读取情景'
@@ -57,15 +62,12 @@ function previewReport() { if (evidence.value) reportOpen.value = true }
     <TaskContext v-if="isCore" :generated-at="data.meta?.generate_time" :epicenter="data.meta?.epicenter" :loading="loading" />
     <div v-if="isCore && loading" class="task-state" role="status"><LoaderCircle class="spin" :size="23" /><strong>正在读取 M{{currentMag.toFixed(1)}} 情景</strong><p>完成后再形成当前情景的分析与建议。</p></div>
     <div v-else-if="isCore && (error || !scenario.valid)" class="task-state state-error" role="alert"><strong>当前情景暂不可用</strong><p>{{error || scenario.warnings.join(' ')}}</p><button @click="reload"><RotateCcw :size="14" />重新读取</button></div>
-    <template v-else>
-      <section class="analysis-stage" :class="{'plan-stage':currentMode === 4 || currentMode === 7, 'advanced-stage':currentMode === 5 || currentMode === 6}" :aria-label="`${mode.name}分析视图`">
+    <section v-if="!isCore || coreReadyOnce" v-show="!isCore || (!loading && !error && scenario.valid)" class="analysis-stage" :class="{'plan-stage':currentMode === 4 || currentMode === 7, 'advanced-stage':currentMode === 5 || currentMode === 6, 'cascade-stage':currentMode === 3}" :aria-label="`${mode.name}分析视图`">
         <component :is="components[currentMode]" :key="currentMode" />
-      </section>
-      <template v-if="currentMode === 4">
+    </section>
+    <template v-if="currentMode === 4 && !loading && !error && scenario.valid">
         <ResourceCheck :magnitude="currentMag" :district="task.district" :evidence="evidence" @evidence="setResourceEvidence" @explanation="setExplanation" />
         <TaskSummary :evidence="evidence" @preview="previewReport" />
-      </template>
-      <footer class="task-footer"><span>{{mode.meaning}}</span><button :disabled="isCore && !scenario.valid" @click="changeMode(mode.nextId)">{{mode.next}}<ArrowRight :size="14" /></button></footer>
     </template>
   </AppShell>
   <TaskGuide :open="guideOpen" :mode-id="currentMode" @close="guideOpen = false" />
@@ -73,5 +75,45 @@ function previewReport() { if (evidence.value) reportOpen.value = true }
 </template>
 
 <style scoped>
-.analysis-stage{display:flex;width:100%;height:calc(100dvh - 195px);min-height:500px;position:relative;overflow:hidden;border-bottom:1px solid var(--av-border)}.analysis-stage :deep(.mode-root){width:100%}.plan-stage,.advanced-stage{height:auto;min-height:0;overflow:visible}.plan-stage :deep(.mode-root){overflow:visible}.task-state{display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;min-height:300px;border:1px solid var(--av-border);background:rgba(11,16,24,.6);color:var(--av-muted-foreground);font-size:12px}.task-state strong{font-size:16px;color:var(--av-foreground)}.state-error p{max-width:700px;padding:0 20px;color:#ffb878;line-height:1.8}.task-state button,.task-footer button{display:flex;align-items:center;gap:8px;background:var(--primary-dim);border:1px solid var(--primary-border);color:var(--av-primary);padding:9px 14px;cursor:pointer;font-size:12px}.task-footer{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:10px 0}.task-footer span{color:var(--av-muted-foreground);font-size:11px;line-height:1.7}.task-footer button{white-space:nowrap}.task-footer button:disabled{opacity:.4;cursor:default}.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:800px){.analysis-stage{height:720px;min-width:0;overflow-x:auto}.analysis-stage :deep(.three-col){grid-template-columns:190px minmax(290px,1fr) 190px}.task-footer{align-items:flex-end;flex-direction:column}.plan-stage,.advanced-stage{height:auto}}
+.analysis-stage {
+  display: flex;
+  width: 100%;
+  height: clamp(610px, calc(100dvh - 145px), 1100px);
+  min-width: 0;
+  position: relative;
+  overflow: visible;
+}
+.analysis-stage :deep(.mode-root) { width: 100%; min-width: 0; min-height: 0; }
+.analysis-stage :deep(.three-col) { min-width: 0; min-height: 0; }
+.analysis-stage :deep(.col-center) { min-width: 0; min-height: 0; }
+.analysis-stage :deep(.chart-panel) { min-width: 0; min-height: 0; }
+.analysis-stage :deep(.chart-body) { min-width: 0; min-height: 0; }
+.analysis-stage :deep(.bottom-panels) { grid-template-columns: repeat(2, minmax(0, 1fr)); height: clamp(210px, 25vh, 290px); }
+.analysis-stage :deep(.threshold-content) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.cascade-stage, .plan-stage, .advanced-stage { height: auto; min-height: 0; }
+.cascade-stage :deep(.mode-root), .plan-stage :deep(.mode-root), .advanced-stage :deep(.mode-root) { overflow: visible; }
+.cascade-stage :deep(.three-col) { height: clamp(520px, calc(100dvh - 205px), 950px); flex: none; }
+.cascade-stage :deep(.evo-panel) { height: auto; }
+.cascade-stage :deep(.evo-body) { min-height: 245px; }
+.task-state { display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; min-height: 300px; border: 1px solid var(--av-border); background: rgba(11,16,24,.6); color: var(--av-muted-foreground); font-size: 12px; }
+.task-state strong { font-size: 16px; color: var(--av-foreground); }
+.state-error p { max-width: 700px; padding: 0 20px; color: #ffb878; line-height: 1.8; }
+.task-state button { display: flex; align-items: center; gap: 8px; background: var(--primary-dim); border: 1px solid var(--primary-border); color: var(--av-primary); padding: 9px 14px; cursor: pointer; font-size: 12px; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 1050px) {
+  .analysis-stage { height: auto; min-height: 0; }
+  .analysis-stage :deep(.mode-root), .analysis-stage :deep(.threshold-content) { overflow: visible; flex: none; }
+  .analysis-stage :deep(.mode-root .three-col) { grid-template-columns: minmax(0, 1fr); height: auto; flex: none; overflow: visible; }
+  .analysis-stage :deep(.col-center) { order: -1; overflow: visible; }
+  .analysis-stage :deep(.col-panel) { max-height: none; }
+  .analysis-stage :deep(.map-container) { height: 360px; min-height: 360px; flex: none; }
+  .analysis-stage :deep(.bottom-panels) { height: 230px; }
+  .cascade-stage :deep(.evo-body) { grid-template-columns: minmax(0, 1fr); }
+  .cascade-stage :deep(.evo-chart-wrap) { height: 240px; }
+}
+@media (max-width: 600px) {
+  .analysis-stage :deep(.bottom-panels) { height: auto; grid-template-columns: minmax(0, 1fr); }
+  .analysis-stage :deep(.chart-panel) { height: 230px; }
+}
 </style>

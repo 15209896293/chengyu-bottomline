@@ -45,7 +45,7 @@ const emit = defineEmits(['switchMode', 'export', 'guide'])
         @switch="emit('switchMode', $event)"
       />
       <main>
-        <div class="main-content task-main">
+        <div class="main-content task-main" tabindex="0" aria-label="分析内容，可滚动">
           <slot />
         </div>
       </main>
@@ -54,7 +54,7 @@ const emit = defineEmits(['switchMode', 'export', 'guide'])
 </template>
 
 <style scoped>
-.task-main { overflow-y: auto; overflow-x: hidden; padding: 12px; gap: 10px; display: flex; flex-direction: column; }
+.task-main { overflow-y: auto; overflow-x: hidden; padding: 8px; gap: 6px; display: flex; flex-direction: column; }
 .task-main > :deep(*) { flex-shrink: 0; margin: 0; }
-@media (max-width: 900px) { .task-main { padding: 10px; } }
+@media (max-width: 900px) { .task-main { padding: 6px; } }
 </style>
