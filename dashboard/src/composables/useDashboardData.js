@@ -1,6 +1,7 @@
 import { ref, reactive, watch } from 'vue'
 import { useMagnitude } from './useMagnitude'
 import { createScenarioLoader } from '../engine/scenarioLoader.js'
+import { scenarioData } from '../services/scenarioData.js'
 
 /**
  * Dashboard 数据加载 composable
@@ -10,9 +11,6 @@ import { createScenarioLoader } from '../engine/scenarioLoader.js'
  */
 
 const { currentMag } = useMagnitude()
-
-// 缓存已加载的数据
-const cache = new Map()
 
 // 响应式状态
 const loading = ref(false)
@@ -31,23 +29,6 @@ const data = reactive({
 
 // 全震级 cascade 摘要（用于跨震级对比）
 const allCascade = ref([])
-
-/**
- * 加载指定震级的 dashboard JSON
- */
-async function loadDashboard(mag) {
-  const key = `M${mag.toFixed(1)}`
-  if (cache.has(key)) {
-    return cache.get(key)
-  }
-  const resp = await fetch(`${import.meta.env.BASE_URL}data/dashboard_${key}.json`)
-  if (!resp.ok) {
-    throw new Error(`加载 ${key} 数据失败: ${resp.status}`)
-  }
-  const json = await resp.json()
-  cache.set(key, json)
-  return json
-}
 
 /**
  * 更新响应式数据
@@ -69,12 +50,11 @@ function updateData(json) {
 async function loadAllCascadeSummary() {
   if (allCascade.value.length > 0) return
   const { magnitudes } = useMagnitude()
-  const summary = []
-  for (const mag of magnitudes) {
+  const summary = await Promise.all(magnitudes.map(async mag => {
     try {
-      const json = await loadDashboard(mag)
+      const json = await scenarioData.load(mag)
       if (json.cascade) {
-        summary.push({
+        return {
           mag,
           medical: json.cascade.systems?.medical?.cascade_ratio ?? 0,
           rescue: json.cascade.systems?.rescue?.cascade_ratio ?? 0,
@@ -82,13 +62,14 @@ async function loadAllCascadeSummary() {
           shelter: json.cascade.systems?.shelter?.cascade_ratio ?? 0,
           city_collapse: json.cascade.city_cascade_collapse ?? false,
           cascade_depth: json.cascade.cascade_depth ?? 0,
-        })
+        }
       }
     } catch (e) {
       console.error(`加载 M${mag} cascade 摘要失败:`, e)
     }
-  }
-  allCascade.value = summary
+    return null
+  }))
+  allCascade.value = summary.filter(Boolean)
 }
 
 function clearData() {
@@ -96,11 +77,7 @@ function clearData() {
 }
 
 const loader = createScenarioLoader({
-  fetcher: async mag => {
-    const response = await fetch(`${import.meta.env.BASE_URL}data/dashboard_M${mag.toFixed(1)}.json`)
-    if (!response.ok) throw new Error(`加载 M${mag.toFixed(1)} 数据失败: ${response.status}`)
-    return response.json()
-  },
+  fetcher: mag => scenarioData.load(mag),
   onStart() { clearData(); loading.value = true; loadingProgress.value = 0; error.value = null },
   onData: updateData,
   onError(e) { clearData(); error.value = e.message },
@@ -111,6 +88,6 @@ watch(currentMag, mag => loader.load(mag), { immediate: true })
 export function useDashboardData() {
   return {
     data, loading, loadingProgress, error, allCascade, loadAllCascadeSummary,
-    reload: () => loader.load(currentMag.value, { refresh: true }),
+    reload: () => { scenarioData.invalidate(currentMag.value); return loader.load(currentMag.value, { refresh: true }) },
   }
 }

@@ -1,6 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
-import echarts from '../../engine/echartsSetup.js'
+import { ref, reactive, computed } from 'vue'
 import {
   ShieldCheck,
   CheckSquare,
@@ -16,6 +15,7 @@ import {
 import { useDashboardData } from '../../composables/useDashboardData.js'
 import { useMagnitude } from '../../composables/useMagnitude.js'
 import MapContainer from '../map/MapContainer.vue'
+import OverviewChart from '../task/OverviewChart.vue'
 import { useAnalysisTask } from '../../composables/useAnalysisTask.js'
 import { describeScenario } from '../../engine/analysisModel.js'
 
@@ -324,91 +324,6 @@ const bottleneckRoads = [
 /* ============================================================
    ECharts 图表
    ============================================================ */
-const barChartRef = ref(null)
-const radarChartRef = ref(null)
-let barChart = null
-let radarChart = null
-
-function createBarOption() {
-  return {
-    grid: { left: 50, right: 45, top: 28, bottom: 22 },
-    legend: {
-      data: ['人口(万)', 'GDP(亿)'],
-      textStyle: { color: '#5A6B82', fontSize: 9 },
-      itemWidth: 10, itemHeight: 4,
-      top: 0, right: 0
-    },
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: '#0B1018',
-      borderColor: '#1B2640',
-      borderWidth: 1,
-      textStyle: { color: '#DCE6F0', fontSize: 10 },
-      axisPointer: { type: 'shadow' }
-    },
-    xAxis: [
-      {
-        type: 'value',
-        name: '万',
-        nameTextStyle: { color: '#00D9FF', fontSize: 8 },
-        position: 'bottom',
-        axisLabel: { color: '#5A6B82', fontSize: 8 },
-        splitLine: { lineStyle: { color: '#1E3A5F' } },
-        axisLine: { lineStyle: { color: '#1E3A5F' } }
-      },
-      {
-        type: 'value',
-        name: '亿',
-        nameTextStyle: { color: '#5A6B82', fontSize: 8 },
-        position: 'top',
-        axisLabel: { color: '#5A6B82', fontSize: 8 },
-        splitLine: { show: false },
-        axisLine: { lineStyle: { color: '#1E3A5F' } }
-      }
-    ],
-    yAxis: {
-      type: 'category',
-      data: districts.value.map(d => d.name),
-      axisLabel: { color: '#5A6B82', fontSize: 9 },
-      axisLine: { lineStyle: { color: '#1E3A5F' } },
-      axisTick: { show: false }
-    },
-    series: [
-      {
-        name: '人口(万)',
-        type: 'bar',
-        data: districts.value.map(d => d.pop),
-        itemStyle: { color: 'rgba(0, 217, 255,0.6)', borderColor: '#00D9FF', borderWidth: 1, borderRadius: 2 },
-        barWidth: 5
-      },
-      {
-        name: 'GDP(亿)',
-        type: 'bar',
-        xAxisIndex: 1,
-        data: districts.value.map(d => d.gdp),
-        itemStyle: { color: 'rgba(90,107,130,0.5)', borderColor: '#5A6B82', borderWidth: 1, borderRadius: 2 },
-        barWidth: 5
-      }
-    ]
-  }
-}
-
-// 柱状图：初始化后每次数据变化通过 setBarChart() 刷新（首次 init 时也调用）
-function initBarChart() {
-  if (!barChartRef.value) return
-  if (barChartRef.value.clientWidth === 0 || barChartRef.value.clientHeight === 0) {
-    requestAnimationFrame(() => initBarChart())
-    return
-  }
-  if (!barChart) barChart = echarts.init(barChartRef.value)
-  setBarChart()
-}
-function setBarChart() {
-  if (!barChart) return
-  barChart.setOption(createBarOption())
-}
-
-// 4系统基线功能率：从 JSON 的 charts.collapse 读取（shelter 为容量比可能>1，clamp 到1）
 const radarCoverage = computed(() => {
   const col = data.charts?.collapse
   if (!col) return [0, 0, 0, 0]
@@ -423,88 +338,6 @@ const radarAvg = computed(() => {
   return (sum / 4).toFixed(3)
 })
 
-function createRadarOption() {
-  return {
-    tooltip: {
-      backgroundColor: '#0B1018',
-      borderColor: '#1B2640',
-      borderWidth: 1,
-      textStyle: { color: '#DCE6F0', fontSize: 10 },
-      formatter: (params) => {
-        const labels = ['医疗', '救援', '交通', '避难']
-        return labels.map((l, i) => `${l}: ${(params.value[i] * 100).toFixed(0)}%`).join('<br/>')
-      }
-    },
-    radar: {
-      indicator: [
-        { name: '医疗', max: 1 },
-        { name: '救援', max: 1 },
-        { name: '交通', max: 1 },
-        { name: '避难', max: 1 }
-      ],
-      center: ['50%', '55%'],
-      radius: '60%',
-      splitNumber: 5,
-      axisName: { color: '#5A6B82', fontSize: 11, fontWeight: 600 },
-      splitLine: { lineStyle: { color: '#1E3A5F' } },
-      splitArea: { show: false },
-      axisLine: { lineStyle: { color: '#1E3A5F' } }
-    },
-    series: [{
-      type: 'radar',
-      data: [{
-        value: radarCoverage.value,
-        name: '基线覆盖率',
-        areaStyle: { color: 'rgba(0, 217, 255,0.15)' },
-        lineStyle: { color: '#00D9FF', width: 2 },
-        symbol: 'circle',
-        symbolSize: 6,
-        itemStyle: { color: '#00D9FF' }
-      }]
-    }]
-  }
-}
-
-function initRadarChart() {
-  if (!radarChartRef.value) return
-  if (radarChartRef.value.clientWidth === 0 || radarChartRef.value.clientHeight === 0) {
-    requestAnimationFrame(() => initRadarChart())
-    return
-  }
-  if (!radarChart) radarChart = echarts.init(radarChartRef.value)
-  setRadarChart()
-}
-function setRadarChart() {
-  if (!radarChart) return
-  radarChart.setOption(createRadarOption())
-}
-
-function handleResize() {
-  barChart?.resize()
-  radarChart?.resize()
-}
-
-/* ============================================================
-   生命周期
-   ============================================================ */
-// 数据变化时刷新图表（首次初始化，之后每次震级切换/数据更新都重新 setOption）
-watch(() => [data.kpi, data.charts], async () => {
-  if (!data.kpi) return
-  await nextTick()
-  if (barChartRef.value) initBarChart()
-  if (radarChartRef.value) initRadarChart()
-  // 已 init 的实例也会被 initBarChart/initRadarChart 内的 setBarChart/setRadarChart 刷新
-}, { immediate: true })
-
-onMounted(() => {
-  window.addEventListener('resize', handleResize)
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', handleResize)
-  barChart?.dispose()
-  radarChart?.dispose()
-})
 </script>
 
 <template>
@@ -664,7 +497,7 @@ onBeforeUnmount(() => {
             <span>9区县人口与GDP对比</span>
             <span style="color:var(--av-primary);font-size:10px;">基线数据</span>
           </div>
-          <div ref="barChartRef" class="chart-body" style="width:100%;height:100%;"></div>
+          <div class="chart-body"><OverviewChart kind="bars" :districts="districts" /></div>
         </div>
 
         <!-- Radar Chart -->
@@ -673,7 +506,7 @@ onBeforeUnmount(() => {
             <span>当前情景独立功能率</span>
             <span style="color:var(--state-warning);font-size:10px;">综合 {{ radarAvg }}</span>
           </div>
-          <div ref="radarChartRef" class="chart-body" style="width:100%;height:100%;"></div>
+          <div class="chart-body"><OverviewChart kind="radar" :coverage="radarCoverage" /></div>
         </div>
       </div>
     </div>

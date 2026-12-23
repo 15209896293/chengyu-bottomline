@@ -12,6 +12,8 @@
 import { ref, onMounted, onUnmounted, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { scenarioData } from '../../services/scenarioData.js'
+import { geoData } from '../../services/geoData.js'
 
 const props = defineProps({
   // 当前震级（影响阻断路网 + 烈度网格 + 震中）
@@ -132,7 +134,9 @@ onMounted(() => {
   resizeObserver = new ResizeObserver(() => map?.invalidateSize())
   resizeObserver.observe(mapEl.value)
 
-  loadAllLayers()
+  loaded = true
+  syncLayers()
+  emit('ready', map)
 })
 
 onUnmounted(() => {
@@ -144,44 +148,45 @@ onUnmounted(() => {
 })
 
 // ==================== 图层加载 ====================
-async function loadAllLayers() {
-  const geoBase = import.meta.env.BASE_URL + 'data/geo'
-  // 分批加载，避免浏览器并发连接限制（HTTP/1.1 同域最多6个并发）
-  const batch1 = [
-    ['districts', 'hefei_districts_4490.geojson', createDistricts],
-    ['hospitals', 'hefei_hospital.geojson', createHospitals],
-    ['fault', 'tanlu_fault_hefei_4490.geojson', createFault],
-  ]
-  const batch2 = [
-    ['roads', 'hefei_roads_lite.geojson', createRoads],
-    ['rescue', 'facilities_rescue_real.geojson', createRescue],
-    ['shelters', 'facilities_shelters_real.geojson', createShelters],
-    ['hazards', 'facilities_hazards_real.geojson', createHazards],
-  ]
-
-  for (const batch of [batch1, batch2]) {
-    await Promise.allSettled(
-      batch.map(([key, fn_name, creator]) =>
-        fetchGeo(`${geoBase}/${fn_name}`)
-          .then(d => { if (!disposed) { layerData[key] = d; creator() } })
-          .catch(e => console.error(`图层 ${key} 加载失败:`, e))
-      )
-    )
-  }
-
-  if (disposed) return
-
-  // 阻断路网 + 烈度 + 震中 依赖震级
-  await loadMagnitudeLayers()
-  if (disposed) return
-
-  loaded = true
-  updateVisibility()
-  focusDistrict()
-  emit('ready', map)
+const staticLayers = {
+  districts: ['hefei_districts_4490.geojson', createDistricts],
+  roads: ['hefei_roads_lite.geojson', createRoads],
+  rescue: ['facilities_rescue_real.geojson', createRescue],
+  shelters: ['facilities_shelters_real.geojson', createShelters],
+  hazards: ['facilities_hazards_real.geojson', createHazards],
+  fault: ['tanlu_fault_hefei_4490.geojson', createFault],
+}
+const pendingStatic = new Set()
+function ensureStaticLayer(key) {
+  if (layerRefs[key] || pendingStatic.has(key)) return
+  const [file, create] = staticLayers[key]
+  pendingStatic.add(key)
+  fetchGeo(`${import.meta.env.BASE_URL}data/geo/${file}`)
+    .then(data => {
+      if (disposed) return
+      layerData[key] = data
+      create()
+      if (props.layers[key] && layerRefs[key]) layerRefs[key].addTo(map)
+      if (key === 'districts') focusDistrict()
+    })
+    .catch(error => console.error(`图层 ${key} 加载失败:`, error))
+    .finally(() => pendingStatic.delete(key))
 }
 
-async function fetchGeo(url, retries = 3) {
+function syncLayers() {
+  if (!map || disposed) return
+  for (const key of Object.keys(staticLayers)) {
+    if (props.layers[key]) ensureStaticLayer(key)
+  }
+  ensureMagnitudeLayers()
+  updateVisibility()
+}
+
+function fetchGeo(url) {
+  return geoData.load(url, fetchGeoUncached)
+}
+
+async function fetchGeoUncached(url, retries = 3) {
   for (let i = 0; i <= retries; i++) {
     try {
       const r = await fetch(url)
@@ -271,8 +276,7 @@ function createHospitals() {
 async function loadHospitalsAccessibility(reqId) {
   const mag = props.magnitude.toFixed(1)
   try {
-    const r = await fetch(`${import.meta.env.BASE_URL}data/dashboard_M${mag}.json`)
-    const json = await r.json()
+    const json = await scenarioData.load(props.magnitude)
     if (reqId != null && reqId !== magnitudeReqId) return // 过期请求丢弃
     const list = json.map_layers?.hospitals || []
     if (!list.length) return
@@ -325,8 +329,7 @@ function createFault() {
 async function loadIntensity(reqId) {
   const mag = props.magnitude.toFixed(1)
   try {
-    const r = await fetch(`${import.meta.env.BASE_URL}data/dashboard_M${mag}.json`)
-    const json = await r.json()
+    const json = await scenarioData.load(props.magnitude, true)
     if (reqId != null && reqId !== magnitudeReqId) return // 过期请求丢弃
     const grid = json.map_layers?.intensity_grid || []
     // 采样：只显示烈度 >= 5 的点，最多 2000 个
@@ -349,9 +352,7 @@ async function loadIntensity(reqId) {
 
 // --- 震中 ---
 function loadEpicenter(reqId) {
-  const mag = props.magnitude.toFixed(1)
-  fetch(`${import.meta.env.BASE_URL}data/dashboard_M${mag}.json`)
-    .then(r => r.json())
+  return scenarioData.load(props.magnitude)
     .then(json => {
       if (reqId != null && reqId !== magnitudeReqId) return // 过期请求丢弃
       const epi = json.meta?.epicenter
@@ -371,14 +372,25 @@ function loadEpicenter(reqId) {
 // --- 震级相关图层统一加载 ---
 // 防竞态：快速连续切换震级时，只应用最新一次请求的结果，避免旧请求晚返回覆盖新图层
 let magnitudeReqId = 0
-async function loadMagnitudeLayers() {
-  const reqId = ++magnitudeReqId
-  await Promise.all([
-    loadBlockedRoads(reqId),
-    loadIntensity(reqId),
-    loadEpicenter(reqId),
-    loadHospitalsAccessibility(reqId),
-  ])
+const dynamicLoaders = {
+  blockedRoads: loadBlockedRoads, intensity: loadIntensity,
+  epicenter: loadEpicenter, hospitals: loadHospitalsAccessibility,
+}
+const dynamicLoaded = {}
+const pendingDynamic = new Set()
+function ensureMagnitudeLayers() {
+  const reqId = magnitudeReqId
+  for (const [key, load] of Object.entries(dynamicLoaders)) {
+    const pendingKey = `${key}:${reqId}`
+    if (!props.layers[key] || dynamicLoaded[key] === reqId || pendingDynamic.has(pendingKey)) continue
+    pendingDynamic.add(pendingKey)
+    Promise.resolve(load(reqId)).then(() => {
+      if (!disposed && reqId === magnitudeReqId && layerRefs[key]) {
+        dynamicLoaded[key] = reqId
+        if (props.layers[key] && !map.hasLayer(layerRefs[key])) layerRefs[key].addTo(map)
+      }
+    }).finally(() => pendingDynamic.delete(pendingKey))
+  }
 }
 
 // ==================== 图层可见性控制 ====================
@@ -395,12 +407,18 @@ function updateVisibility() {
 // ==================== Watchers ====================
 // 震级变化 → 重新加载震级相关图层
 watch(() => props.magnitude, () => {
-  if (map) loadMagnitudeLayers()
+  if (!map) return
+  magnitudeReqId++
+  for (const key of Object.keys(dynamicLoaders)) {
+    if (layerRefs[key]) { map.removeLayer(layerRefs[key]); layerRefs[key] = null }
+    delete dynamicLoaded[key]
+  }
+  syncLayers()
 })
 
 // 图层可见性变化 → 更新显示
 watch(() => props.layers, () => {
-  if (loaded) updateVisibility()
+  if (loaded) syncLayers()
 }, { deep: true })
 
 watch(() => props.selectedDistrict, focusDistrict)

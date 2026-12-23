@@ -2,10 +2,11 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
+import { scenarioOverviewPlugin } from './build/scenarioOverview.mjs'
 
 export default defineConfig({
   base: '/chengyu-bottomline/',
-  plugins: [vue(), tailwindcss()],
+  plugins: [vue(), tailwindcss(), scenarioOverviewPlugin()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))
