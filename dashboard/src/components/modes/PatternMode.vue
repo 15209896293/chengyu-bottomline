@@ -4,12 +4,6 @@ import {
   ShieldCheck,
   CheckSquare,
   Square,
-  ZoomIn,
-  ZoomOut,
-  Home,
-  MousePointerClick,
-  Ruler,
-  Maximize,
   Loader2
 } from 'lucide-vue-next'
 import { useDashboardData } from '../../composables/useDashboardData.js'
@@ -202,87 +196,6 @@ function selectDistrict(name) {
 }
 
 /* ============================================================
-   SVG 地图数据
-   ============================================================ */
-// 9 区县多边形路径 (坐标来自模板)
-const districtPaths = [
-  { name: '长丰县', d: 'M150,20 Q220,15 290,25 Q310,50 295,75 Q230,80 170,70 Q140,50 150,20Z', fill: 'rgba(0, 255, 148,0.06)', stroke: '#1E3A5F', textX: 220, textY: 48, textColor: '#5A6B82' },
-  { name: '肥东县', d: 'M295,75 Q360,70 410,90 Q420,130 400,170 Q350,175 300,160 Q285,120 295,75Z', fill: 'rgba(0, 255, 148,0.05)', stroke: '#1E3A5F', textX: 350, textY: 120, textColor: '#5A6B82' },
-  { name: '巢湖市', d: 'M380,180 Q440,175 465,210 Q470,250 440,265 Q390,260 370,230 Q365,200 380,180Z', fill: 'rgba(0, 255, 148,0.04)', stroke: '#1E3A5F', textX: 415, textY: 225, textColor: '#5A6B82' },
-  { name: '庐江县', d: 'M230,230 Q290,225 340,245 Q345,270 310,275 Q250,272 215,260 Q210,240 230,230Z', fill: 'rgba(0, 255, 148,0.03)', stroke: '#1E3A5F', textX: 275, textY: 258, textColor: '#5A6B82' },
-  { name: '肥西县', d: 'M80,150 Q140,145 175,165 Q180,210 150,240 Q100,245 65,220 Q55,180 80,150Z', fill: 'rgba(0, 255, 148,0.06)', stroke: '#1E3A5F', textX: 115, textY: 200, textColor: '#5A6B82' },
-  { name: '蜀山区', d: 'M110,80 Q160,75 175,100 Q180,130 160,150 Q120,155 95,135 Q85,105 110,80Z', fill: 'rgba(255, 184, 0,0.10)', stroke: '#1E3A5F', textX: 132, textY: 115, textColor: '#5A6B82' },
-  { name: '庐阳区', d: 'M170,70 Q220,65 240,85 Q245,110 225,130 Q190,135 170,115 Q160,90 170,70Z', fill: 'rgba(255, 68, 68,0.18)', stroke: '#FF4444', textX: 200, textY: 100, textColor: '#FF4444', bold: true },
-  { name: '瑶海区', d: 'M240,85 Q285,80 300,100 Q305,125 285,145 Q250,150 235,125 Q230,100 240,85Z', fill: 'rgba(255, 68, 68,0.16)', stroke: '#FF4444', textX: 265, textY: 112, textColor: '#FF4444', bold: true },
-  { name: '包河区', d: 'M175,130 Q230,125 260,145 Q270,175 245,195 Q200,200 170,180 Q155,155 175,130Z', fill: 'rgba(255, 51, 102,0.13)', stroke: '#1E3A5F', textX: 210, textY: 162, textColor: '#5A6B82' }
-]
-
-// 道路网络 (主干道 stroke=#3A5278)
-const majorRoads = [
-  [65, 48, 295, 48, 0.7], [95, 100, 300, 100, 0.7], [65, 140, 410, 140, 0.7],
-  [65, 200, 465, 200, 0.6], [215, 255, 340, 255, 0.6],
-  [130, 25, 130, 240, 0.7], [210, 25, 210, 200, 0.7], [265, 25, 265, 160, 0.7],
-  [350, 75, 350, 265, 0.6], [95, 80, 95, 220, 0.5]
-]
-
-// 次干道 (stroke=#2E4468)
-const secondaryRoads = [
-  [175, 70, 175, 240, 0.4], [240, 85, 240, 195, 0.4], [295, 75, 295, 175, 0.4],
-  [160, 80, 160, 150, 0.4], [115, 150, 175, 165, 0.4], [150, 240, 310, 245, 0.4],
-  [200, 130, 200, 200, 0.4], [245, 100, 245, 195, 0.4], [115, 200, 150, 240, 0.4],
-  [380, 180, 410, 170, 0.4], [340, 245, 370, 230, 0.4]
-]
-
-// 关键瓶颈路段 (stroke=#FF3366)
-const keyRoads = [
-  [175, 95, 210, 100, 1.3, 0.8],
-  [225, 115, 245, 125, 1.3, 0.8],
-  [200, 140, 230, 175, 1.3, 0.7],
-  [265, 125, 285, 130, 1.3, 0.8],
-  [155, 140, 175, 160, 1.3, 0.7],
-  [340, 140, 370, 145, 1.3, 0.6]
-]
-
-// 医院 POI 坐标
-const hospitalPois = [
-  [190, 90], [198, 95], [195, 105], [205, 92], [210, 100],
-  [215, 108], [200, 115], [220, 105], [225, 115], [185, 105],
-  [190, 118], [215, 120], [250, 100], [260, 108], [268, 115],
-  [255, 120], [270, 125], [245, 115], [275, 105], [282, 115],
-  [120, 100], [130, 105], [125, 115], [115, 120], [140, 110],
-  [135, 125], [195, 150], [210, 155], [220, 165], [200, 170],
-  [230, 175], [320, 100], [350, 110], [340, 130], [370, 120],
-  [380, 145], [240, 45], [260, 55], [100, 170], [120, 190], [90, 200]
-]
-
-/* ============================================================
-   地图 Tooltip
-   ============================================================ */
-const mapContainerRef = ref(null)
-const tooltip = reactive({ show: false, x: 0, y: 0, district: null })
-
-function showDistrictTooltip(event, name) {
-  const d = districts.value.find(x => x.name === name)
-  if (!d) return
-  const rect = mapContainerRef.value.getBoundingClientRect()
-  tooltip.x = event.clientX - rect.left + 15
-  tooltip.y = event.clientY - rect.top + 15
-  tooltip.district = d
-  tooltip.show = true
-}
-
-function moveDistrictTooltip(event) {
-  if (!tooltip.show) return
-  const rect = mapContainerRef.value.getBoundingClientRect()
-  tooltip.x = event.clientX - rect.left + 15
-  tooltip.y = event.clientY - rect.top + 15
-}
-
-function hideDistrictTooltip() {
-  tooltip.show = false
-}
-
-/* ============================================================
    底线债务指数仪表 (SVG arc + needle)
    ============================================================ */
 const debtValue = computed(() => data.charts?.resilience?.resilience_index ?? null)
@@ -309,17 +222,6 @@ const debtGauge = computed(() => {
 
   return { needleX, needleY, arcPath, cx, cy }
 })
-
-/* ============================================================
-   老城风险 - 瓶颈路段表
-   ============================================================ */
-const bottleneckRoads = [
-  { id: '#25821', length: '315m', status: '老', color: 'var(--state-error)' },
-  { id: '#25675', length: '370m', status: '老', color: 'var(--state-error)' },
-  { id: '#33397', length: '315m', status: '老', color: 'var(--state-error)' },
-  { id: '#37114', length: '2.4km', status: '断', color: 'var(--state-orange)' },
-  { id: '#53086', length: '1.9km', status: '断', color: 'var(--state-orange)' }
-]
 
 /* ============================================================
    ECharts 图表
@@ -427,7 +329,7 @@ const radarAvg = computed(() => {
     <!-- === Center: Map + Charts === -->
     <div class="col-center">
       <!-- SVG Map -->
-      <div ref="mapContainerRef" class="map-container">
+      <div class="map-container">
         <MapContainer
           :magnitude="currentMag"
           :layers="mapLayers"
@@ -458,35 +360,7 @@ const radarAvg = computed(() => {
           </div>
         </div>
 
-        <!-- District Tooltip -->
-        <div
-          v-show="tooltip.show"
-          class="district-tooltip"
-          :style="{ left: tooltip.x + 'px', top: tooltip.y + 'px' }"
-        >
-          <div v-if="tooltip.district" style="color:var(--av-primary);font-weight:600;margin-bottom:4px;">
-            {{ tooltip.district.name }} · 人口规模{{ tooltip.district.density }}
-          </div>
-          <div v-if="tooltip.district" style="border-top:1px solid var(--av-border);margin-bottom:4px;"></div>
-          <template v-if="tooltip.district">
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);">
-              <span>总人口</span>
-              <span style="color:var(--av-foreground);font-family:var(--av-font-mono);">{{ tooltip.district.pop }}万</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);">
-              <span>GDP</span>
-              <span style="color:var(--av-foreground);font-family:var(--av-font-mono);">¥{{ tooltip.district.gdp }}亿</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);">
-              <span>空间网格</span>
-              <span style="color:var(--av-foreground);">暂无分区统计</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);">
-              <span>医院数</span>
-              <span style="color:var(--av-muted-foreground);">待核实</span>
-            </div>
-          </template>
-        </div>
+
       </div>
 
       <!-- Bottom Panels -->

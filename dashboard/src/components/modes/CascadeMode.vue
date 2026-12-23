@@ -1,6 +1,7 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
-import echarts from '../../engine/echartsSetup.js'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useEChart } from '../../composables/useEChart.js'
+import { createCascadeResponseOption, createCascadeEvolutionOption } from '../../engine/cascadeChartOptions.js'
 import { Zap, GitBranch, Share2, Route, X, Loader2, Play, Pause, Clock } from 'lucide-vue-next'
 import { useDashboardData } from '../../composables/useDashboardData.js'
 import { useMagnitude } from '../../composables/useMagnitude.js'
@@ -278,18 +279,7 @@ const statusBanner = computed(() => {
 
 // ==================== ECharts 折线图 ====================
 const chartRef = ref(null)
-let chartInstance = null
-let resizeObserver = null
-
-function initChart() {
-  if (!chartRef.value) return
-  chartInstance = echarts.init(chartRef.value)
-  updateChart()
-}
-
-function updateChart() {
-  if (!chartInstance) return
-
+function getResponseOption() {
   const magLabels = magnitudes.map(m => 'M' + m.toFixed(1))
 
   // 系统崩溃阈值 > 从 JSON 读取，避免与算法脚本不同步
@@ -309,107 +299,10 @@ function updateChart() {
     return Object.fromEntries(NODE_KEYS.map(key => [key, systems?.[key]?.cascade_ratio ?? null]))
   })
 
-  chartInstance.setOption({
-    grid: { left: 36, right: 14, top: 28, bottom: 22 },
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: '#0B1018',
-      borderColor: '#1B2640',
-      borderWidth: 1,
-      textStyle: { color: '#DCE6F0', fontSize: 10 },
-      formatter(params) {
-        let s = params[0].axisValue + '<br/>'
-        params.forEach(p => {
-          s += p.marker + p.seriesName + ': ' + (p.value == null ? '未读取' : (p.value * 100).toFixed(1) + '%') + '<br/>'
-        })
-        return s
-      }
-    },
-    legend: {
-      top: 0,
-      right: 0,
-      textStyle: { color: '#5A6B82', fontSize: 9 },
-      itemWidth: 10,
-      itemHeight: 2,
-      itemGap: 8
-    },
-    xAxis: {
-      type: 'category',
-      data: magLabels,
-      axisLine: { lineStyle: { color: '#1E3A5F' } },
-      axisTick: { show: false },
-      axisLabel: { color: '#5A6B82', fontSize: 9 }
-    },
-    yAxis: {
-      min: 0,
-      max: 1.05,
-      axisLine: { show: false },
-      axisTick: { show: false },
-      axisLabel: {
-        color: '#5A6B82', fontSize: 9,
-        formatter: (v) => Math.round(v * 100) + '%'
-      },
-      splitLine: { lineStyle: { color: '#1E3A5F' } }
-    },
-    series: [
-      {
-        name: '医疗', type: 'line', smooth: true,
-        data: chartData.map(d => d.medical),
-        lineStyle: { color: '#FF4444', width: 2 },
-        itemStyle: { color: '#FF4444' },
-        symbol: 'circle', symbolSize: 5,
-        markLine: {
-          symbol: 'none', silent: true,
-          label: { show: false },
-          data: [
-            { yAxis: thCollapse.medical, lineStyle: { color: '#FF4444', type: 'dashed', width: 1, opacity: 0.6 } },
-          ]
-        }
-      },
-      {
-        name: '救援', type: 'line', smooth: true,
-        data: chartData.map(d => d.rescue),
-        lineStyle: { color: '#FF3366', width: 2 },
-        itemStyle: { color: '#FF3366' },
-        symbol: 'circle', symbolSize: 5,
-        markLine: {
-          symbol: 'none', silent: true,
-          label: { show: false },
-          data: [{ yAxis: thCollapse.rescue, lineStyle: { color: '#FF3366', type: 'dashed', width: 1, opacity: 0.4 } }]
-        }
-      },
-      {
-        name: '交通', type: 'line', smooth: true,
-        data: chartData.map(d => d.transport),
-        lineStyle: { color: '#FFB800', width: 2 },
-        itemStyle: { color: '#FFB800' },
-        symbol: 'circle', symbolSize: 5,
-        markLine: {
-          symbol: 'none', silent: true,
-          label: { show: false },
-          data: [{ yAxis: thCollapse.transport, lineStyle: { color: '#FFB800', type: 'dashed', width: 1, opacity: 0.4 } }]
-        }
-      },
-      {
-        name: '避难', type: 'line', smooth: true,
-        data: chartData.map(d => d.shelter),
-        lineStyle: { color: '#00FF94', width: 2 },
-        itemStyle: { color: '#00FF94' },
-        symbol: 'circle', symbolSize: 5,
-        markLine: {
-          symbol: 'none', silent: true,
-          label: { show: false },
-          data: [{ yAxis: thCollapse.shelter, lineStyle: { color: '#00FF94', type: 'dashed', width: 1, opacity: 0.4 } }]
-        }
-      }
-    ]
-  })
+  return createCascadeResponseOption({ magLabels, chartData, thCollapse })
 }
 
-// 监听 cascade 数据变化，更新图表
-watch([cascade, allCascade], () => {
-  nextTick(() => updateChart())
-}, { deep: true })
+useEChart(chartRef, getResponseOption, { notMerge: false })
 
 // ==================== 时间步进推演 ====================
 const timeEvolution = computed(() => data.time_evolution || null)
@@ -475,137 +368,22 @@ function selectStep(idx) {
 watch(timeSteps, () => {
   currentStepIdx.value = 0
   stopPlay()
-  nextTick(() => updateEvoChart())
 })
 
 // ==================== 时间推演 ECharts 折线图 ====================
 const evoChartRef = ref(null)
-let evoChartInstance = null
-let evoResizeObserver = null
-
-function initEvoChart() {
-  if (!evoChartRef.value) return
-  evoChartInstance = echarts.init(evoChartRef.value)
-  updateEvoChart()
-}
-
-function updateEvoChart() {
-  if (!evoChartInstance) return
+function getEvolutionOption() {
   const steps = timeSteps.value
-  if (steps.length === 0) {
-    evoChartInstance.clear()
-    return
-  }
-
-  const labels = steps.map(s => s.label)
-  const seriesCfg = [
-    { key: 'medical', name: '医疗', color: '#FF4444' },
-    { key: 'transport', name: '交通', color: '#FFB800' },
-    { key: 'rescue', name: '救援', color: '#FF3366' },
-    { key: 'shelter', name: '避难', color: '#00FF94' },
-  ]
-
-  evoChartInstance.setOption({
-    grid: { left: 32, right: 14, top: 24, bottom: 20 },
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: '#0B1018',
-      borderColor: '#1B2640',
-      borderWidth: 1,
-      textStyle: { color: '#DCE6F0', fontSize: 10 },
-      formatter(params) {
-        const step = steps[params[0].dataIndex]
-        let s = params[0].axisValue + ' · ' + (step?.desc || '') + '<br/>'
-        params.forEach(p => {
-          s += p.marker + p.seriesName + ': ' + (p.value * 100).toFixed(1) + '%<br/>'
-        })
-        return s
-      }
-    },
-    legend: {
-      top: 0, right: 0,
-      textStyle: { color: '#5A6B82', fontSize: 9 },
-      itemWidth: 10, itemHeight: 2, itemGap: 8
-    },
-    xAxis: {
-      type: 'category',
-      data: labels,
-      axisLine: { lineStyle: { color: '#1E3A5F' } },
-      axisTick: { show: false },
-      axisLabel: { color: '#5A6B82', fontSize: 9 }
-    },
-    yAxis: {
-      min: 0, max: 1.05,
-      axisLine: { show: false },
-      axisTick: { show: false },
-      axisLabel: {
-        color: '#5A6B82', fontSize: 9,
-        formatter: (v) => Math.round(v * 100) + '%'
-      },
-      splitLine: { lineStyle: { color: '#1E3A5F' } }
-    },
-    series: seriesCfg.map((cfg, idx) => {
-      const sys = steps[0]?.systems?.[cfg.key]
-      const markLineData = []
-      if (sys) {
-        markLineData.push({
-          yAxis: sys.threshold,
-          lineStyle: { color: cfg.color, type: 'dashed', width: 1, opacity: 0.4 }
-        })
-      }
-      // 仅在第一条 series 上绘制当前时间步垂直标记线
-      if (idx === 0) {
-        markLineData.push({
-          xAxis: currentStepIdx.value,
-          lineStyle: { color: '#00D9FF', type: 'solid', width: 1.5, opacity: 0.8 },
-          label: { show: false }
-        })
-      }
-      return {
-        name: cfg.name, type: 'line', smooth: true,
-        data: steps.map(s => s.systems?.[cfg.key]?.ratio ?? 0),
-        lineStyle: { color: cfg.color, width: 2 },
-        itemStyle: { color: cfg.color },
-        symbol: 'circle', symbolSize: 5,
-        markLine: {
-          symbol: 'none', silent: true,
-          label: { show: false },
-          data: markLineData
-        }
-      }
-    })
-  }, true)
+  return steps.length ? createCascadeEvolutionOption(steps, currentStepIdx.value) : null
 }
 
-// 当前步变化时刷新图表（移动垂直标记线）
-watch(currentStepIdx, () => {
-  updateEvoChart()
-})
+useEChart(evoChartRef, getEvolutionOption)
 
 onMounted(() => {
-  // Render the current scenario immediately while cross-scenario data loads.
   loadAllCascadeSummary()
-  nextTick(() => {
-    initChart()
-    if (chartRef.value) {
-      resizeObserver = new ResizeObserver(() => chartInstance?.resize())
-      resizeObserver.observe(chartRef.value)
-    }
-    initEvoChart()
-    if (evoChartRef.value) {
-      evoResizeObserver = new ResizeObserver(() => evoChartInstance?.resize())
-      evoResizeObserver.observe(evoChartRef.value)
-    }
-  })
 })
 
-onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
-  chartInstance?.dispose()
-  evoResizeObserver?.disconnect()
-  evoChartInstance?.dispose()
-  stopPlay()
-})
+onBeforeUnmount(stopPlay)
 </script>
 
 <template>

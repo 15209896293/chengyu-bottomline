@@ -1,19 +1,19 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import echarts from '../../engine/echartsSetup.js'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useMagnitude } from '../../composables/useMagnitude.js'
 import { useDashboardData } from '../../composables/useDashboardData.js'
 import {
   Zap, AlertOctagon, AlertTriangle, ShieldCheck,
   Play, Pause, RotateCcw,
   CheckSquare, Square,
-  ZoomIn, ZoomOut, Home, MousePointerClick, Ruler, Maximize,
   Loader2
 } from 'lucide-vue-next'
 import MapContainer from '../map/MapContainer.vue'
 import { describeScenario } from '../../engine/analysisModel.js'
 import { scenarioData } from '../../services/scenarioData.js'
 import { createStepPlayback } from '../../engine/stepPlayback.js'
+import { buildThresholdResponseOption } from '../../engine/thresholdResponse.js'
+import { useEChart } from '../../composables/useEChart.js'
 
 // ==================== DATA ====================
 const THRESHOLDS = { medical: 0.30, rescue: 0.40, transport: 0.50, shelter: 0.30 }
@@ -64,101 +64,12 @@ async function loadAllMagData() {
   allMagData.value = summary.filter(Boolean)
 }
 
-// SVG地图：9区县多边形
-const districts = [
-  { name: '长丰县', path: 'M150,20 Q220,15 290,25 Q310,50 295,75 Q230,80 170,70 Q140,50 150,20Z', fill: 'rgba(0, 255, 148,0.04)', stroke: '#1E3A5F', sw: 0.5, lx: 220, ly: 48, tc: '#5A6B82', fw: 400, il: 'I=5.2', ic: '#00FF94' },
-  { name: '肥东县', path: 'M295,75 Q360,70 410,90 Q420,130 400,170 Q350,175 300,160 Q285,120 295,75Z', fill: 'rgba(255, 184, 0,0.04)', stroke: '#1E3A5F', sw: 0.5, lx: 350, ly: 120, tc: '#5A6B82', fw: 400, il: 'I=5.2', ic: '#FFB800' },
-  { name: '巢湖市', path: 'M380,180 Q440,175 465,210 Q470,250 440,265 Q390,260 370,230 Q365,200 380,180Z', fill: 'rgba(0, 255, 148,0.02)', stroke: '#1E3A5F', sw: 0.5, lx: 415, ly: 225, tc: '#5A6B82', fw: 400, il: 'I=4.6', ic: '#00FF94' },
-  { name: '庐江县', path: 'M230,230 Q290,225 340,245 Q345,270 310,275 Q250,272 215,260 Q210,240 230,230Z', fill: 'rgba(0, 255, 148,0.01)', stroke: '#1E3A5F', sw: 0.5, lx: 275, ly: 258, tc: '#5A6B82', fw: 400, il: 'I=4.3', ic: '#00FF94' },
-  { name: '肥西县', path: 'M80,150 Q140,145 175,165 Q180,210 150,240 Q100,245 65,220 Q55,180 80,150Z', fill: 'rgba(0, 255, 148,0.03)', stroke: '#1E3A5F', sw: 0.5, lx: 115, ly: 200, tc: '#5A6B82', fw: 400, il: 'I=4.9', ic: '#00FF94' },
-  { name: '蜀山区', path: 'M110,80 Q160,75 175,100 Q180,130 160,150 Q120,155 95,135 Q85,105 110,80Z', fill: 'rgba(255, 184, 0,0.06)', stroke: '#1E3A5F', sw: 0.5, lx: 132, ly: 115, tc: '#5A6B82', fw: 400, il: 'I=5.3', ic: '#FFB800' },
-  { name: '庐阳区', path: 'M170,70 Q220,65 240,85 Q245,110 225,130 Q190,135 170,115 Q160,90 170,70Z', fill: 'rgba(255, 68, 68,0.08)', stroke: '#FF4444', sw: 0.6, lx: 200, ly: 100, tc: '#FF4444', fw: 600, il: 'I=6.0', ic: '#FF4444' },
-  { name: '瑶海区', path: 'M240,85 Q285,80 300,100 Q305,125 285,145 Q250,150 235,125 Q230,100 240,85Z', fill: 'rgba(255, 68, 68,0.1)', stroke: '#FF4444', sw: 0.6, lx: 265, ly: 112, tc: '#FF4444', fw: 600, il: 'I=6.1', ic: '#FF4444' },
-  { name: '包河区', path: 'M175,130 Q230,125 260,145 Q270,175 245,195 Q200,200 170,180 Q155,155 175,130Z', fill: 'rgba(255, 184, 0,0.06)', stroke: '#1E3A5F', sw: 0.5, lx: 210, ly: 162, tc: '#5A6B82', fw: 400, il: 'I=5.3', ic: '#FFB800' }
-]
-
-// 医院POI（x, y, baseReach 基础可达性）
-const hospitals = [
-  // 庐阳+瑶海（高烈度区）
-  { x: 190, y: 90, br: 0.40 }, { x: 198, y: 95, br: 0.40 }, { x: 195, y: 105, br: 0.40 },
-  { x: 205, y: 92, br: 0.35 }, { x: 210, y: 100, br: 0.30 }, { x: 215, y: 108, br: 0.30 },
-  { x: 200, y: 115, br: 0.40 }, { x: 220, y: 105, br: 0.35 }, { x: 225, y: 115, br: 0.30 },
-  { x: 185, y: 105, br: 0.40 }, { x: 190, y: 118, br: 0.40 }, { x: 215, y: 120, br: 0.35 },
-  { x: 250, y: 100, br: 0.35 }, { x: 260, y: 108, br: 0.30 }, { x: 268, y: 115, br: 0.30 },
-  { x: 255, y: 120, br: 0.35 }, { x: 270, y: 125, br: 0.30 }, { x: 245, y: 115, br: 0.35 },
-  { x: 275, y: 105, br: 0.30 }, { x: 282, y: 115, br: 0.30 },
-  // 蜀山区（中烈度）
-  { x: 120, y: 100, br: 0.60 }, { x: 130, y: 105, br: 0.60 }, { x: 125, y: 115, br: 0.60 },
-  { x: 115, y: 120, br: 0.65 }, { x: 140, y: 110, br: 0.60 }, { x: 135, y: 125, br: 0.60 },
-  // 包河区
-  { x: 195, y: 150, br: 0.60 }, { x: 210, y: 155, br: 0.55 }, { x: 220, y: 165, br: 0.55 },
-  { x: 200, y: 170, br: 0.60 }, { x: 230, y: 175, br: 0.55 },
-  // 远区（低烈度，可达）
-  { x: 320, y: 100, br: 0.90 }, { x: 350, y: 110, br: 0.90 }, { x: 340, y: 130, br: 0.90 },
-  { x: 370, y: 120, br: 0.90 }, { x: 380, y: 145, br: 0.90 },
-  { x: 240, y: 45, br: 0.90 }, { x: 260, y: 55, br: 0.90 },
-  { x: 100, y: 170, br: 0.90 }, { x: 120, y: 190, br: 0.90 }, { x: 90, y: 200, br: 0.90 }
-]
-
-// 道路网络（灰色背景线）
-const roadNetwork = [
-  { x1: 100, y1: 100, x2: 300, y2: 100 }, { x1: 150, y1: 50, x2: 250, y2: 250 },
-  { x1: 100, y1: 200, x2: 400, y2: 150 }, { x1: 200, y1: 80, x2: 200, y2: 220 },
-  { x1: 270, y1: 90, x2: 350, y2: 200 }, { x1: 120, y1: 160, x2: 280, y2: 160 },
-  { x1: 170, y1: 120, x2: 370, y2: 120 }, { x1: 90, y1: 180, x2: 300, y2: 200 }
-]
-
-// 阻断道路（红色粗线）
-const blockedRoads = [
-  { x1: 155, y1: 95,  x2: 168, y2: 92,  op: 0.8 },
-  { x1: 225, y1: 120, x2: 240, y2: 125, op: 0.8 },
-  { x1: 265, y1: 130, x2: 280, y2: 128, op: 0.8 },
-  { x1: 200, y1: 160, x2: 230, y2: 180, op: 0.8 },
-  { x1: 340, y1: 200, x2: 345, y2: 225, op: 0.8 },
-  { x1: 345, y1: 225, x2: 350, y2: 200, op: 0.6 },
-  { x1: 345, y1: 225, x2: 330, y2: 230, op: 0.6 },
-  { x1: 330, y1: 240, x2: 315, y2: 255, op: 0.8 },
-  { x1: 270, y1: 135, x2: 265, y2: 142, op: 0.8 },
-  { x1: 310, y1: 170, x2: 308, y2: 185, op: 0.8 }
-]
-
-// 烈度圈半径（6档震级）
-const intensityRadii = [
-  { vi: 15, v: 30, iv: 50 },
-  { vi: 35, v: 70, iv: 110 },
-  { vi: 50, v: 90, iv: 140 },
-  { vi: 65, v: 115, iv: 170 },
-  { vi: 80, v: 140, iv: 200 },
-  { vi: 95, v: 165, iv: 230 }
-]
-
-// 关键路段表
-const keyRoads = [
-  { id: '#25821', len: '315m' },  { id: '#25675', len: '370m' },
-  { id: '#33397', len: '315m' },  { id: '#37114', len: '2.4km' },
-  { id: '#53086', len: '1.9km' }, { id: '#53087', len: '1.9km' },
-  { id: '#53088', len: '810m' },  { id: '#53222', len: '1.6km' },
-  { id: '#32683', len: '260m' },  { id: '#49223', len: '532m' }
-]
-
-// 地图工具
-const mapTools = [
-  { id: 'zoom-in', icon: ZoomIn, title: '放大' },
-  { id: 'zoom-out', icon: ZoomOut, title: '缩小' },
-  { id: 'home', icon: Home, title: '复位' },
-  { id: 'identify', icon: MousePointerClick, title: '识别' },
-  { id: 'measure', icon: Ruler, title: '测距' },
-  { id: 'fullscreen', icon: Maximize, title: '全屏' }
-]
-
 // ==================== STATE ====================
 const { magnitudes, currentMag, magIndex, setMagIndex } = useMagnitude()
 const { data, loading, error } = useDashboardData()
 const scenario = computed(() => describeScenario(data))
 
 const responseChartRef = ref(null)
-let responseChart = null
-let responseResizeObserver = null
 
 const isPlaying = ref(false)
 const playback = createStepPlayback({
@@ -170,8 +81,6 @@ const playback = createStepPlayback({
 
 const isDragging = ref(false)
 const scrubberTrackRef = ref(null)
-
-const activeTool = ref('zoom-in')
 
 const layers = ref([
   { id: 'intensity', name: '烈度场', active: true },
@@ -192,9 +101,6 @@ const mapLayers = computed(() => ({
   intensity: isLayerActive('intensity'),
   epicenter: true,
 }))
-
-const tooltipData = ref(null)
-const tooltipStyle = ref({ left: 0, top: 0 })
 
 // ==================== COMPUTED ====================
 // 当前震级数据：优先从已加载 JSON 读取，回退到 allMagData
@@ -218,8 +124,6 @@ const currentData = computed(() => {
   }
   return null
 })
-
-const currentRadii = computed(() => intensityRadii[magIndex.value])
 
 // 区县数据：从 JSON 的 district_loss 构建
 const districtData = computed(() => {
@@ -412,18 +316,6 @@ function sysColorVar(value, collapsed) {
   return 'var(--state-success)'
 }
 
-function hospitalFill(baseReach) {
-  const reach = baseReach * currentData.value.medical / 0.5423
-  if (reach < 0.3) return '#FF4444'
-  if (reach < 0.6) return '#FFB800'
-  return '#00FF94'
-}
-
-function isHospitalUnreachable(baseReach) {
-  const reach = baseReach * currentData.value.medical / 0.5423
-  return reach < 0.3
-}
-
 function isLayerActive(id) {
   const layer = layers.value.find(l => l.id === id)
   return layer ? layer.active : false
@@ -435,118 +327,10 @@ function toggleLayer(layer) {
 
 // ==================== CHART ====================
 function getChartOption() {
-  const idx = magIndex.value
-  const magLabels = magnitudes.map(m => 'M' + m.toFixed(1))
-  const chartData = magnitudes.map(mag => allMagData.value.find(row => row.mag === mag) ?? null)
-  return {
-    grid: { left: 38, right: 18, top: 28, bottom: 25 },
-    legend: {
-      top: 0,
-      textStyle: { color: '#5A6B82', fontSize: 9 },
-      itemWidth: 10, itemHeight: 2,
-      data: ['医疗', '救援', '交通', '避难']
-    },
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: '#0B1018',
-      borderColor: '#1B2640',
-      textStyle: { color: '#DCE6F0', fontSize: 10 },
-      formatter: (params) => {
-        let html = '<div style="color:#00D9FF;font-weight:600;margin-bottom:2px;">' + params[0].axisValue + '</div>'
-        params.forEach(p => {
-          html += '<div>' + p.marker + ' ' + p.seriesName + ': ' + (typeof p.value === 'number' ? p.value.toFixed(1) + '%' : '未读取') + '</div>'
-        })
-        return html
-      }
-    },
-    xAxis: {
-      type: 'category',
-      data: magLabels,
-      axisLine: { lineStyle: { color: '#1E3A5F' } },
-      axisLabel: { color: '#5A6B82', fontSize: 9 },
-      axisTick: { show: false }
-    },
-    yAxis: {
-      type: 'value',
-      min: 0, max: 105,
-      axisLine: { show: false },
-      axisLabel: { color: '#5A6B82', fontSize: 9, formatter: '{value}%' },
-      splitLine: { lineStyle: { color: '#1E3A5F' } }
-    },
-    series: [
-      {
-        name: '医疗', type: 'line', smooth: true,
-        data: chartData.map(d => d?.medical == null ? null : +(d.medical * 100).toFixed(1)),
-        lineStyle: { color: '#FF4444', width: 2 },
-        itemStyle: { color: '#FF4444' },
-        symbol: 'circle',
-        symbolSize: (val, params) => params.dataIndex === idx ? 8 : 5
-      },
-      {
-        name: '救援', type: 'line', smooth: true,
-        data: chartData.map(d => d?.rescue == null ? null : +(d.rescue * 100).toFixed(1)),
-        lineStyle: { color: '#FF3366', width: 2 },
-        itemStyle: { color: '#FF3366' },
-        symbol: 'circle',
-        symbolSize: (val, params) => params.dataIndex === idx ? 8 : 5
-      },
-      {
-        name: '交通', type: 'line', smooth: true,
-        data: chartData.map(d => d?.transport == null ? null : +(d.transport * 100).toFixed(1)),
-        lineStyle: { color: '#FFB800', width: 2 },
-        itemStyle: { color: '#FFB800' },
-        symbol: 'circle',
-        symbolSize: (val, params) => params.dataIndex === idx ? 8 : 5
-      },
-      {
-        name: '避难', type: 'line', smooth: true,
-        data: chartData.map(d => {
-          if (d?.shelter == null) return null
-          const v = d.shelter
-          return +(Math.min(v, 1.0) * 100).toFixed(1)
-        }),
-        lineStyle: { color: '#00FF94', width: 2 },
-        itemStyle: { color: '#00FF94' },
-        symbol: 'circle',
-        symbolSize: (val, params) => params.dataIndex === idx ? 8 : 5,
-        markLine: {
-          silent: true,
-          symbol: ['none', 'none'],
-          data: [
-            {
-              yAxis: 30,
-              lineStyle: { color: '#FF4444', type: 'dashed', width: 1, opacity: 0.5 },
-              label: { show: true, formatter: '医/避30%参考', color: '#FF4444', fontSize: 8, position: 'end' }
-            },
-            {
-              xAxis: idx,
-              lineStyle: { color: '#00D9FF', type: 'dashed', width: 1, opacity: 0.4 }
-            }
-          ]
-        }
-      }
-    ]
-  }
+  return buildThresholdResponseOption(magnitudes, allMagData.value, magIndex.value)
 }
 
-function initChart() {
-  if (!responseChartRef.value) return
-  if (responseChart) return  // 防止重复初始化
-  const w = responseChartRef.value.clientWidth
-  const h = responseChartRef.value.clientHeight
-  responseChart = echarts.init(responseChartRef.value, null, { width: w || 300, height: h || 150 })
-  responseChart.setOption(getChartOption())
-  requestAnimationFrame(() => responseChart && responseChart.resize())
-}
-
-function updateChart() {
-  if (!responseChart) return
-  responseChart.setOption(getChartOption(), { notMerge: true })
-}
-
-function handleResize() {
-  if (responseChart) responseChart.resize()
-}
+useEChart(responseChartRef, getChartOption)
 
 // ==================== SCRUBBER INTERACTION ====================
 function onScrubberMouseDown(e) {
@@ -594,85 +378,17 @@ function resetPlay() {
   setMagIndex(0)
 }
 
-// ==================== DISTRICT TOOLTIP ====================
-function showTooltip(district, event) {
-  const dist = districtData.value.find(d => d.name === district.name)
-  if (!dist) return
-  tooltipData.value = {
-    name: district.name,
-    intensity: district.il,
-    intensityLevel: dist.intensity >= 6 ? 'VI' : dist.intensity >= 5 ? 'V' : 'IV',
-    pop: (dist.pop / 10000).toFixed(1) + '万',
-    exposed: (dist.exposed / 10000).toFixed(1) + '万',
-    loss: '¥' + parseFloat(dist.loss).toFixed(1) + '亿',
-    avgIntensity: dist.intensity,
-    grids: dist.grids
-  }
-  moveTooltip(event)
-}
-
-function moveTooltip(event) {
-  const container = event.currentTarget.closest('.map-container')
-  if (!container) return
-  const rect = container.getBoundingClientRect()
-  tooltipStyle.value = {
-    left: event.clientX - rect.left + 15,
-    top: event.clientY - rect.top + 15
-  }
-}
-
-function hideTooltip() {
-  tooltipData.value = null
-}
-
-// ==================== WATCHER ====================
-watch(magIndex, () => {
-  updateChart()
-})
-
-// allMagData 加载完成后刷新图表
-watch(allMagData, () => {
-  updateChart()
-})
-
-watch(responseChartRef, (element, previous) => {
-  responseResizeObserver?.disconnect()
-  if (previous && responseChart) {
-    responseChart.dispose()
-    responseChart = null
-  }
-  if (element) {
-    nextTick(() => initChart())
-    responseResizeObserver = new ResizeObserver(() => responseChart?.resize())
-    responseResizeObserver.observe(element)
-  }
-})
-
-// 当数据加载完成、内容渲染后初始化图表（处理 v-if/v-else 时序问题）
-watch(() => !loading.value && !!data.kpi, (visible) => {
-  if (visible) {
-    nextTick(() => initChart())
-  }
-})
-
 // ==================== LIFECYCLE ====================
 onMounted(() => {
   loadAllMagData()
   loadDualThreshold()
-  nextTick(() => {
-    initChart()
-  })
   document.addEventListener('mousemove', onScrubberMouseMove)
   document.addEventListener('mouseup', onScrubberMouseUp)
-  window.addEventListener('resize', handleResize)
 })
 
 onUnmounted(() => {
-  responseResizeObserver?.disconnect()
   document.removeEventListener('mousemove', onScrubberMouseMove)
   document.removeEventListener('mouseup', onScrubberMouseUp)
-  window.removeEventListener('resize', handleResize)
-  if (responseChart) responseChart.dispose()
   playback.stop()
 })
 </script>
@@ -821,20 +537,7 @@ onUnmounted(() => {
             <div>烈度点：<span style="color:#FF4444;">● ≥VIII</span> <span style="color:#FF3366;">● VII</span> <span style="color:#FFB800;">● VI</span> <span style="color:#00FF94;">● V</span></div>
           </div>
 
-          <!-- District Tooltip -->
-          <div
-            v-if="tooltipData"
-            class="district-tooltip"
-            :style="{ display: 'block', left: tooltipStyle.left + 'px', top: tooltipStyle.top + 'px' }"
-          >
-            <div style="color:var(--av-primary);font-weight:600;margin-bottom:4px;">{{ tooltipData.name }} · 烈度{{ tooltipData.intensityLevel }}</div>
-            <div style="border-top:1px solid var(--av-border);margin-bottom:4px;"></div>
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>总人口</span><span style="color:var(--av-foreground);font-family:var(--av-font-mono);">{{ tooltipData.pop }}</span></div>
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>暴露人口</span><span style="color:var(--state-error);font-family:var(--av-font-mono);">{{ tooltipData.exposed }}</span></div>
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>GDP比例折算参考</span><span style="color:var(--state-error);font-family:var(--av-font-mono);">{{ tooltipData.loss }}</span></div>
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>平均烈度</span><span style="color:var(--av-foreground);font-family:var(--av-font-mono);">{{ tooltipData.avgIntensity }}</span></div>
-            <div style="display:flex;justify-content:space-between;color:var(--av-muted-foreground);"><span>网格数</span><span style="color:var(--av-foreground);font-family:var(--av-font-mono);">{{ tooltipData.grids }}</span></div>
-          </div>
+
         </div>
 
         <!-- Bottom Panels -->
